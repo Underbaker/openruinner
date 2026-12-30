@@ -152,6 +152,19 @@ def _road_segments(payload: dict, coordinates: list[Coordinate]) -> list[dict]:
     return segments
 
 
+async def _post_with_retry(client: httpx.AsyncClient, url: str, payload: dict) -> dict:
+    for attempt in range(2):
+        try:
+            response = await client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.ConnectError, httpx.ReadTimeout):
+            if attempt == 1:
+                raise
+            await asyncio.sleep(1)
+    raise httpx.ConnectError("Valhalla retry failed")
+
+
 async def _post_valhalla_route(
     client: httpx.AsyncClient,
     base_url: str,
@@ -169,37 +182,31 @@ async def _post_valhalla_route(
     }
     if exclude_locations:
         payload["exclude_locations"] = exclude_locations
-    response = await client.post(f"{base_url.rstrip('/')}/route", json=payload)
-    response.raise_for_status()
-    return response.json()
+    return await _post_with_retry(client, f"{base_url.rstrip('/')}/route", payload)
 
 
 async def _post_valhalla_trace(
     client: httpx.AsyncClient, base_url: str, coordinates: list[Coordinate]
 ) -> dict:
-    response = await client.post(
-        f"{base_url.rstrip('/')}/trace_attributes",
-        json={
-            "encoded_polyline": encode_polyline(coordinates),
-            "costing": "bicycle",
-            "shape_match": "map_snap",
-            "filters": {
-                "attributes": [
-                    "edge.names",
-                    "edge.road_class",
-                    "edge.use",
-                    "edge.cycle_lane",
-                    "edge.bicycle_network",
-                    "edge.way_id",
-                    "edge.begin_shape_index",
-                    "edge.end_shape_index",
-                ],
-                "action": "include",
-            },
+    payload = {
+        "encoded_polyline": encode_polyline(coordinates),
+        "costing": "bicycle",
+        "shape_match": "map_snap",
+        "filters": {
+            "attributes": [
+                "edge.names",
+                "edge.road_class",
+                "edge.use",
+                "edge.cycle_lane",
+                "edge.bicycle_network",
+                "edge.way_id",
+                "edge.begin_shape_index",
+                "edge.end_shape_index",
+            ],
+            "action": "include",
         },
-    )
-    response.raise_for_status()
-    return response.json()
+    }
+    return await _post_with_retry(client, f"{base_url.rstrip('/')}/trace_attributes", payload)
 
 
 def _repeated_road_runs(edges: list[dict]) -> int:
@@ -492,20 +499,39 @@ async def generate_route(
                 road_segments=road_segments,
             )
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400:
+        if isinstance(exc, httpx.HTTPStatusError):
+            status = exc.response.status_code
             try:
                 valhalla_error = str(exc.response.json().get("error", ""))
             except ValueError:
                 valhalla_error = ""
-            if "max distance limit" in valhalla_error:
+            if status == 400 and "max distance limit" in valhalla_error:
                 raise HTTPException(
                     status_code=422,
                     detail="Trajet trop long pour le service Valhalla public (150 km maximum par trajet).",
                 ) from exc
-            if valhalla_error:
+            if status == 400 and valhalla_error:
                 raise HTTPException(
                     status_code=422, detail=f"Valhalla a refusé le trajet : {valhalla_error}"
                 ) from exc
+            if valhalla_error:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Valhalla a renvoyé une erreur {status} : {valhalla_error}",
+                ) from exc
+            raise HTTPException(
+                status_code=502, detail=f"Valhalla a renvoyé une erreur HTTP {status}."
+            ) from exc
+        if isinstance(exc, httpx.TimeoutException):
+            raise HTTPException(
+                status_code=502, detail="Valhalla ne répond pas à temps (timeout)."
+            ) from exc
+        if isinstance(exc, httpx.ConnectError):
+            raise HTTPException(
+                status_code=502, detail="Impossible de contacter Valhalla (connexion impossible)."
+            ) from exc
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         raise HTTPException(status_code=502, detail="Valhalla inaccessible ou réponse invalide.") from exc
 
     if raw_wind is not None:

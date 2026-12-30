@@ -17,6 +17,7 @@ from api.services.routing import (
     MAX_AVOID_LOCATIONS,
     MAX_OUTBOUND_EXCLUSIONS,
     _exclusion_locations,
+    _post_with_retry,
     _repeat_exclusions,
     _route_return,
     _valhalla_locations,
@@ -476,3 +477,44 @@ def test_repeat_exclusions_target_repeated_roads() -> None:
     assert len(updated) == 2
     assert updated[0]["lat"] == pytest.approx(coordinates[10][0])
     assert updated[1]["lat"] == pytest.approx(coordinates[15][0])
+
+
+def test_post_with_retry_retries_connect_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("boom", request=request)
+        return httpx.Response(200, json={"ok": True}, request=request)
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+
+    async def run() -> dict:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _post_with_retry(client, "https://valhalla.test/route", {})
+
+    assert asyncio.run(run()) == {"ok": True}
+    assert calls == 2
+
+
+def test_valhalla_rate_limit_error_is_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": "rate limited"}, request=request)
+
+    def client_factory(timeout: object) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    request = GenerateRequest(name="Boucle", distance_km=60, shape="boucle", start=(45.0, 6.0))
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(generate_route(request, rng=random.Random(0)))
+    assert exc_info.value.status_code == 502
+    assert "429" in str(exc_info.value.detail)
