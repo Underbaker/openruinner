@@ -357,7 +357,7 @@ async def _generate_loop_route(
 
     timeout = httpx.Timeout(120.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        for _ in range(5):
+        for _ in range(8):
             count = rng.randint(4, 6)
             radius = _loop_radius(expected_m, count, radius_scale)
             center_bearing = (
