@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Parcours Club Vélo
+Comment=Lancer l'app Parcours Club Vélo
+Exec=bash -c "cd $HOME/openruinner/parcours-club && ./app.sh start && xdg-open http://localhost:8080"
+Icon=bicycle
+Terminal=false
+Categories=Network;WebDevelopment;
+StartupNotify=true
