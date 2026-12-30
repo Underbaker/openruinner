@@ -1,5 +1,6 @@
 import asyncio
 import json
+import random
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -9,7 +10,7 @@ from fastapi import HTTPException
 
 from api.schemas.parcours import GenerateRequest, RoadSegment
 from api.services.duplicates import find_duplicates
-from api.services.geo import decode_polyline, destination, encode_polyline, path_distance_m
+from api.services.geo import decode_polyline, encode_polyline, interpolate, path_distance_m
 from api.services.gpx import coordinates_to_gpx, parse_gpx
 from api.services.road_types import classify_road, cycleway_distance_m
 from api.services.routing import (
@@ -215,55 +216,6 @@ def test_road_types_and_cycleway_distance() -> None:
     )
 
 
-def test_loop_generation_excludes_outbound_roads(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
-    start = (45.0, 6.0)
-    outbound = [start, (45.0, 6.005), (45.0, 6.01)]
-    returning = [outbound[-1], (45.005, 6.005), start]
-    route_calls: list[dict] = []
-    real_client = httpx.AsyncClient
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/route":
-            payload = json.loads(request.content)
-            route_calls.append(payload)
-            first = payload["locations"][0]
-            points = outbound if (first["lat"], first["lon"]) == start else returning
-            return httpx.Response(
-                200,
-                json={"trip": {"legs": [{"shape": encode_polyline(points)}]}},
-                request=request,
-            )
-
-        edges = [
-            {
-                "way_id": way_id,
-                "begin_shape_index": index,
-                "end_shape_index": index + 1,
-                "names": [f"Route {way_id}"],
-                "road_class": "residential",
-                "use": "road",
-                "cycle_lane": "none",
-                "bicycle_network": 0,
-            }
-            for index, way_id in enumerate([1, 2, 3, 1])
-        ]
-        return httpx.Response(200, json={"edges": edges}, request=request)
-
-    def client_factory(timeout: float) -> httpx.AsyncClient:
-        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
-
-    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
-    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=start)
-    generated = asyncio.run(generate_route(request))
-
-    assert len(route_calls) >= 2
-    assert route_calls[1]["exclude_locations"]
-    assert generated.coordinates[0] == generated.coordinates[-1]
-    assert generated.road_segments
-    assert "partage" not in (generated.warning or "")
-
-
 def test_exclusion_locations_respect_valhalla_avoid_limit() -> None:
     coordinates = [(45.0 + index * 0.001, 6.0) for index in range(500)]
     exclusions = _exclusion_locations(coordinates)
@@ -400,13 +352,10 @@ def test_loop_generation_oriented_into_wind(monkeypatch: pytest.MonkeyPatch) -> 
 
     generated = asyncio.run(generate_route(request))
 
-    expected_destination = destination(start, 0, 1250)
-    first_destination = route_calls[0]["locations"][1]
-    assert first_destination["lat"] == pytest.approx(expected_destination[0])
-    assert first_destination["lon"] == pytest.approx(expected_destination[1])
+    first_waypoint = route_calls[0]["locations"][1]
+    assert first_waypoint["lat"] > start[0]
     assert generated.wind is not None
-    assert generated.wind.headwind_first_half_kmh > 0
-    assert generated.wind.headwind_second_half_kmh < 0
+    assert generated.wind.headwind_second_half_kmh < generated.wind.headwind_first_half_kmh
 
 
 def test_line_generation_warns_about_headwind(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,3 +409,70 @@ def test_valhalla_max_distance_error_is_clear(monkeypatch: pytest.MonkeyPatch) -
         asyncio.run(generate_route(request))
     assert exc_info.value.status_code == 422
     assert "150 km" in str(exc_info.value.detail)
+
+
+def _install_echo_mock(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    route_calls: list[dict] = []
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/route":
+            payload = json.loads(request.content)
+            route_calls.append(payload)
+            points = [(location["lat"], location["lon"]) for location in payload["locations"]]
+            dense = (
+                [interpolate(points[0], points[-1], index / 4) for index in range(5)]
+                if len(points) == 2
+                else points
+            )
+            return httpx.Response(
+                200,
+                json={"trip": {"legs": [{"shape": encode_polyline(dense)}]}},
+                request=request,
+            )
+        return httpx.Response(200, json={"edges": []}, request=request)
+
+    def client_factory(timeout: object) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    return route_calls
+
+
+def test_loop_generation_varies_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    route_calls = _install_echo_mock(monkeypatch)
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=(45.0, 6.0))
+
+    asyncio.run(generate_route(request, rng=random.Random(0)))
+    first_waypoint = route_calls[0]["locations"][1]
+    route_calls.clear()
+    asyncio.run(generate_route(request, rng=random.Random(1)))
+    second_waypoint = route_calls[0]["locations"][1]
+
+    assert first_waypoint != second_waypoint
+
+
+def test_loop_generation_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    route_calls = _install_echo_mock(monkeypatch)
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=(45.0, 6.0))
+
+    generated = asyncio.run(generate_route(request, rng=random.Random(0)))
+
+    assert generated.coordinates[0] == generated.coordinates[-1]
+    assert len(route_calls) > 2
+
+
+def test_repeat_exclusions_target_repeated_roads() -> None:
+    coordinates = [(45.0 + index * 0.001, 6.0) for index in range(20)]
+    way_ids = [1] * 5 + [2] * 5 + [1] * 5 + [2] * 5
+    edges = [
+        {"way_id": way_id, "begin_shape_index": index, "end_shape_index": index + 1}
+        for index, way_id in enumerate(way_ids)
+    ]
+
+    updated = _repeat_exclusions({"edges": edges}, coordinates, [])
+
+    assert len(updated) == 2
+    assert updated[0]["lat"] == pytest.approx(coordinates[10][0])
+    assert updated[1]["lat"] == pytest.approx(coordinates[15][0])

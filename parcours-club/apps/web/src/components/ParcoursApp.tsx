@@ -137,8 +137,8 @@ export const ParcoursApp = () => {
     [form.startLat, form.startLon]
   );
   const endPoint = useMemo(
-    () => toPoint(form.endLat, form.endLon),
-    [form.endLat, form.endLon]
+    () => (form.shape === "boucle" ? null : toPoint(form.endLat, form.endLon)),
+    [form.shape, form.endLat, form.endLon]
   );
 
   const handleMapClick = (point: Coordinate) => {

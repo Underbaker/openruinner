@@ -31,6 +31,8 @@ La recherche du lieu de départ utilise Photon/OpenStreetMap, sans clé API. Ell
 
 Par défaut, les tracés sont calculés avec le service Valhalla public et le profil `bicycle`, pour suivre les routes praticables à vélo. Une connexion Internet est nécessaire, sans clé API.
 
+Les boucles sont générées en formes polygonales aléatoires de 4 à 6 côtés, avec des segments routés sur les routes cyclables. L'app essaie plusieurs formes et évite autant que possible de repasser sur les mêmes routes.
+
 Avec le service Valhalla public, une boucle est limitée à **200 km** : Valhalla refuse les trajets de plus de 150 km en une seule requête. Au-delà, il faudra découper le parcours ou utiliser ton propre serveur Valhalla.
 
 Pour utiliser ton propre serveur Valhalla local, renseigne dans `.env` :

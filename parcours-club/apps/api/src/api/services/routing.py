@@ -1,6 +1,8 @@
+import asyncio
 import os
+import random
 from dataclasses import dataclass
-from math import ceil, pi
+from math import ceil, pi, sin
 
 import httpx
 from fastapi import HTTPException
@@ -292,42 +294,89 @@ async def _route_return(
         )
 
 
+def _loop_radius(expected_m: float, count: int, scale: float) -> float:
+    straight_perimeter = expected_m / 1.25
+    perimeter_factor = 2 * count * sin(pi / count)
+    return max(100.0, straight_perimeter / perimeter_factor * scale)
+
+
+def _loop_waypoints(
+    center: Coordinate, radius: float, start_angle: float, count: int, rng: random.Random
+) -> list[Coordinate]:
+    step = 360 / count
+    waypoints: list[Coordinate] = []
+    for index in range(1, count):
+        angle = start_angle + index * step + rng.uniform(-step * 0.1, step * 0.1)
+        point_radius = radius * rng.uniform(0.9, 1.1)
+        waypoints.append(destination(center, angle, point_radius))
+    return waypoints
+
+
+async def _route_loop_candidate(
+    client: httpx.AsyncClient,
+    base_url: str,
+    request: GenerateRequest,
+    locations: list[Coordinate],
+    exclusions: list[dict],
+) -> tuple[list[Coordinate], dict]:
+    async def route_leg(start: Coordinate, end: Coordinate) -> list[Coordinate]:
+        leg_locations = _valhalla_locations(request, [start, end])
+        payload = await _route_return(client, base_url, request, leg_locations, exclusions)
+        leg_coordinates = _valhalla_coordinates(payload)
+        if len(leg_coordinates) < 2:
+            raise ValueError("Valhalla n’a renvoyé aucun segment de boucle exploitable.")
+        return leg_coordinates
+
+    legs = await asyncio.gather(
+        *(
+            route_leg(locations[index], locations[index + 1])
+            for index in range(len(locations) - 1)
+        )
+    )
+    coordinates: list[Coordinate] = []
+    for leg_coordinates in legs:
+        if coordinates:
+            leg_coordinates = leg_coordinates[1:]
+        coordinates.extend(leg_coordinates)
+    trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
+    return coordinates, trace_payload
+
+
 async def _generate_loop_route(
-    request: GenerateRequest, base_url: str, wind: dict | None = None
+    request: GenerateRequest,
+    base_url: str,
+    wind: dict | None = None,
+    rng: random.Random | None = None,
 ) -> GeneratedRoute:
     expected_m = request.distance_km * 1000
-    radius = max(100.0, expected_m / (4.0 if expected_m < 20_000 else 2.5))
-    base_bearing = wind["direction_deg"] if wind else 90.0
-    best: tuple[bool, int, int, float, list[Coordinate], list[dict]] | None = None
+    rng = rng or random.Random()
+    base_bearing = wind["direction_deg"] if wind else None
+    best: tuple[bool, bool, int, int, float, list[Coordinate], list[dict]] | None = None
+    last_error: Exception | None = None
+    radius_scale = 1.0
 
     timeout = httpx.Timeout(120.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        for attempt in range(4):
-            destination_point = destination(request.start, base_bearing + attempt * 90, radius)
-            outbound_locations = _valhalla_locations(request, [request.start, destination_point])
-            return_locations = _valhalla_locations(request, [destination_point, request.start])
-            outbound_payload = await _post_valhalla_route(
-                client, base_url, request, outbound_locations
-            )
-            outbound_coordinates = _valhalla_coordinates(outbound_payload)
-            if len(outbound_coordinates) < 2:
-                raise ValueError("Valhalla n’a renvoyé aucun trajet aller exploitable.")
-            exclusions = _exclusion_locations(outbound_coordinates)
+        for _ in range(5):
+            count = rng.randint(4, 6)
+            radius = _loop_radius(expected_m, count, radius_scale)
+            center_bearing = (
+                base_bearing + 90 if base_bearing is not None else rng.uniform(0, 360)
+            ) + rng.uniform(-15, 15)
+            center = destination(request.start, center_bearing, radius)
+            start_angle = (center_bearing + 180) % 360
+            waypoints = _loop_waypoints(center, radius, start_angle, count, rng)
+            locations = [request.start, *waypoints, request.start]
+            exclusions: list[dict] = []
 
-            for _ in range(2):
+            for _ in range(3):
                 try:
-                    return_payload = await _route_return(
-                        client, base_url, request, return_locations, exclusions
+                    coordinates, trace_payload = await _route_loop_candidate(
+                        client, base_url, request, locations, exclusions
                     )
-                    return_coordinates = _valhalla_coordinates(return_payload)
-                    if len(return_coordinates) < 2:
-                        raise ValueError("Valhalla n’a renvoyé aucun trajet retour exploitable.")
-                    coordinates = outbound_coordinates + return_coordinates[1:]
-                    trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
-                except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                    if best is not None:
-                        break
-                    raise
+                except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+                    last_error = exc
+                    break
 
                 segments = _road_segments(trace_payload, coordinates)
                 repetition = _repeated_road_runs(trace_payload.get("edges", []))
@@ -341,6 +390,7 @@ async def _generate_loop_route(
                     )
                     wind_bucket = round(second_half_headwind / 5)
                 candidate = (
+                    repetition > 1,
                     distance_error > 0.2,
                     wind_bucket,
                     repetition,
@@ -348,7 +398,7 @@ async def _generate_loop_route(
                     coordinates,
                     segments,
                 )
-                if best is None or candidate[:4] < best[:4]:
+                if best is None or candidate[:5] < best[:5]:
                     best = candidate
                 if distance_error > 0.2 or repetition <= 1:
                     break
@@ -357,15 +407,17 @@ async def _generate_loop_route(
                     break
                 exclusions = updated_exclusions
 
-            if best is not None and not best[0] and best[1] <= 0 and best[2] <= 1:
+            if best is not None and not best[0] and not best[1] and best[2] <= 0:
                 break
-            if best is not None and best[3] > 0.2:
-                best_distance = path_distance_m(best[4]) or expected_m
-                radius *= min(2.0, max(0.5, expected_m / best_distance))
+            if best is not None and best[1]:
+                best_distance = path_distance_m(best[5]) or expected_m
+                radius_scale *= min(2.0, max(0.5, expected_m / best_distance))
 
     if best is None:
+        if last_error is not None:
+            raise last_error
         raise ValueError("Impossible de construire une boucle exploitable.")
-    _, _, repetition, distance_error, coordinates, segments = best
+    _, _, _, repetition, distance_error, coordinates, segments = best
     distance_m = path_distance_m(coordinates)
     warning = None
     if distance_error > 0.2:
@@ -374,7 +426,7 @@ async def _generate_loop_route(
             f"(demandée : {request.distance_km:.1f} km)."
         )
     if repetition > 1:
-        repetition_warning = f"Le retour partage encore {repetition} portions de route."
+        repetition_warning = f"Le tracé partage encore {repetition} portions de route."
         warning = f"{warning} {repetition_warning}" if warning else repetition_warning
     return GeneratedRoute(
         coordinates=coordinates,
@@ -384,7 +436,9 @@ async def _generate_loop_route(
     )
 
 
-async def generate_route(request: GenerateRequest) -> GeneratedRoute:
+async def generate_route(
+    request: GenerateRequest, rng: random.Random | None = None
+) -> GeneratedRoute:
     if request.shape == "boucle" and request.distance_km > MAX_PUBLIC_LOOP_DISTANCE_KM:
         raise HTTPException(
             status_code=422,
@@ -406,7 +460,7 @@ async def generate_route(request: GenerateRequest) -> GeneratedRoute:
     locations = _locations(request) if request.shape != "boucle" else []
     try:
         if request.shape == "boucle":
-            generated = await _generate_loop_route(request, base_url, raw_wind)
+            generated = await _generate_loop_route(request, base_url, raw_wind, rng)
         else:
             async with httpx.AsyncClient(timeout=30) as client:
                 payload = await _post_valhalla_route(
