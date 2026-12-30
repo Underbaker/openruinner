@@ -18,7 +18,7 @@ _last_brouter_request = 0.0
 
 async def _throttle_brouter() -> None:
     global _last_brouter_request
-    interval = float(os.environ.get("BROUTER_MIN_INTERVAL", "1.0"))
+    interval = float(os.environ.get("BROUTER_MIN_INTERVAL", "0.5"))
     if interval <= 0:
         return
     async with _brouter_lock:
@@ -30,11 +30,11 @@ async def _throttle_brouter() -> None:
 
 
 async def brouter_route_locations(
-    client: httpx.AsyncClient, locations: list[Coordinate]
+    client: httpx.AsyncClient, locations: list[Coordinate], profile: str = "trekking"
 ) -> tuple[list[Coordinate], dict]:
     params = {
         "lonlats": "|".join(f"{lon},{lat}" for lat, lon in locations),
-        "profile": "trekking",
+        "profile": profile,
         "alternativeidx": "0",
         "format": "geojson",
     }
@@ -73,8 +73,8 @@ def _loop_waypoints(
     step = 360 / count
     waypoints: list[Coordinate] = []
     for index in range(1, count):
-        angle = start_angle + index * step + rng.uniform(-step * 0.1, step * 0.1)
-        point_radius = radius * rng.uniform(0.9, 1.1)
+        angle = start_angle + index * step + rng.uniform(-step * 0.15, step * 0.15)
+        point_radius = radius * rng.uniform(0.7, 1.3)
         waypoints.append(destination(center, angle, point_radius))
     return waypoints
 
@@ -82,13 +82,13 @@ def _loop_waypoints(
 def coordinate_repeats(coordinates: list[Coordinate]) -> int:
     step = max(1, len(coordinates) // 500)
     samples = coordinates[::step]
-    gap = max(2, min(20, len(samples) // 10))
+    gap = max(2, min(15, len(samples) // 15))
     repeats = 0
     for first in range(len(samples)):
         lat1, lon1 = samples[first]
         for second in range(first + gap, len(samples)):
             lat2, lon2 = samples[second]
-            if abs(lat1 - lat2) < 0.0001 and abs(lon1 - lon2) < 0.0001:
+            if abs(lat1 - lat2) < 0.00012 and abs(lon1 - lon2) < 0.00012:
                 repeats += 1
                 break
     return repeats
@@ -187,18 +187,20 @@ async def _brouter_loop(
     radius_scale = 1.0
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        for _ in range(5):
-            count = rng.randint(4, 6)
-            radius = _loop_radius(expected_m, count, radius_scale)
+        for _ in range(8):
+            count = rng.randint(3, 8)
+            radius = _loop_radius(expected_m, count, radius_scale) * rng.uniform(0.85, 1.15)
+            jitter = 20 if base_bearing is not None else 45
             center_bearing = (
                 base_bearing + 90 if base_bearing is not None else rng.uniform(0, 360)
-            ) + rng.uniform(-15, 15)
+            ) + rng.uniform(-jitter, jitter)
             center = destination(request.start, center_bearing, radius)
             start_angle = (center_bearing + 180) % 360
             waypoints = _loop_waypoints(center, radius, start_angle, count, rng)
             locations = [request.start, *waypoints, request.start]
             try:
-                coordinates, payload = await brouter_route_locations(client, locations)
+                profile = rng.choice(["trekking", "safety"])
+                coordinates, payload = await brouter_route_locations(client, locations, profile)
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 continue
             distance_m = path_distance_m(coordinates)

@@ -24,6 +24,7 @@ from api.services.routing import (
     _valhalla_locations,
     generate_route,
 )
+from api.services.brouter import coordinate_repeats
 from api.services.wind import headwind_component_kmh, route_headwind_halves, wind_label
 from db.models.parcours import Parcours
 
@@ -566,3 +567,14 @@ def test_generation_falls_back_to_brouter(monkeypatch: pytest.MonkeyPatch) -> No
 
     assert generated.routing_mode == "brouter"
     assert generated.coordinates[0] == generated.coordinates[-1]
+
+
+def test_coordinate_repeats_detects_out_and_back() -> None:
+    forward = [(45.0 + index * 0.0001, 6.0) for index in range(50)]
+    backward = [(45.0 + index * 0.0001, 6.0) for index in range(49, -1, -1)]
+    assert coordinate_repeats(forward + backward) > 0
+
+
+def test_coordinate_repeats_accepts_simple_loop() -> None:
+    coordinates = [(45.0, 6.0), (45.001, 6.0), (45.001, 6.001), (45.0, 6.001), (45.0, 6.0)]
+    assert coordinate_repeats(coordinates) <= 1
