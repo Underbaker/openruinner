@@ -1,6 +1,7 @@
 import asyncio
 import os
 import random
+import time
 from dataclasses import dataclass
 from math import ceil, pi, sin
 
@@ -24,6 +25,9 @@ MAX_AVOID_LOCATIONS = 50
 MAX_OUTBOUND_EXCLUSIONS = 30
 MAX_REPEAT_EXCLUSIONS = 20
 MAX_PUBLIC_LOOP_DISTANCE_KM = 200
+
+_valhalla_lock = asyncio.Lock()
+_last_valhalla_request = 0.0
 
 
 @dataclass
@@ -152,9 +156,23 @@ def _road_segments(payload: dict, coordinates: list[Coordinate]) -> list[dict]:
     return segments
 
 
+async def _throttle_valhalla() -> None:
+    global _last_valhalla_request
+    interval = float(os.environ.get("VALHALLA_MIN_INTERVAL", "1.05"))
+    if interval <= 0:
+        return
+    async with _valhalla_lock:
+        now = time.monotonic()
+        wait = interval - (now - _last_valhalla_request)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_valhalla_request = time.monotonic()
+
+
 async def _post_with_retry(client: httpx.AsyncClient, url: str, payload: dict) -> dict:
     for attempt in range(2):
         try:
+            await _throttle_valhalla()
             response = await client.post(url, json=payload)
             response.raise_for_status()
             return response.json()
@@ -364,7 +382,7 @@ async def _generate_loop_route(
 
     timeout = httpx.Timeout(120.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        for _ in range(8):
+        for _ in range(4):
             count = rng.randint(4, 6)
             radius = _loop_radius(expected_m, count, radius_scale)
             center_bearing = (
@@ -376,7 +394,7 @@ async def _generate_loop_route(
             locations = [request.start, *waypoints, request.start]
             exclusions: list[dict] = []
 
-            for _ in range(3):
+            for _ in range(2):
                 try:
                     coordinates, trace_payload = await _route_loop_candidate(
                         client, base_url, request, locations, exclusions

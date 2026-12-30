@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import random
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -25,6 +26,8 @@ from api.services.routing import (
 )
 from api.services.wind import headwind_component_kmh, route_headwind_halves, wind_label
 from db.models.parcours import Parcours
+
+os.environ["VALHALLA_MIN_INTERVAL"] = "0"
 
 LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">

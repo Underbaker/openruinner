@@ -33,6 +33,8 @@ Par défaut, les tracés sont calculés avec le service Valhalla public et le pr
 
 Les boucles sont générées en formes polygonales aléatoires de 4 à 6 côtés, avec des segments routés sur les routes cyclables. L'app essaie plusieurs formes et évite autant que possible de repasser sur les mêmes routes.
 
+Le service Valhalla public est limité à environ 1 requête par seconde par utilisateur. L'app espace donc ses appels (`VALHALLA_MIN_INTERVAL`, 1,05 s par défaut) et réessaie les erreurs temporaires ; une génération peut prendre jusqu'à environ une minute.
+
 Avec le service Valhalla public, une boucle est limitée à **200 km** : Valhalla refuse les trajets de plus de 150 km en une seule requête. Au-delà, il faudra découper le parcours ou utiliser ton propre serveur Valhalla.
 
 Pour utiliser ton propre serveur Valhalla local, renseigne dans `.env` :
