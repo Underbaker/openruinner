@@ -35,6 +35,16 @@ const shapeLabels: Record<ParcoursResponse["shape"], string> = {
 
 const EMPTY_ROUTES: ParcoursResponse[] = [];
 
+const cardClass = "rounded-xl border border-slate-200 bg-white p-5 shadow-sm";
+const sectionTitleClass = "text-lg font-semibold text-slate-900";
+const labelClass = "flex flex-col gap-1 text-sm font-medium text-slate-700";
+const inputClass =
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200";
+const secondaryButtonClass =
+  "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50";
+const primaryButtonClass =
+  "mt-2 w-full rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-50";
+
 type Coordinate = [number, number];
 
 type FormState = {
@@ -83,7 +93,7 @@ const DuplicateList = ({ duplicates }: { duplicates: DuplicateWarning[] }) => {
     return null;
   }
   return (
-    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
       <p className="font-medium">Attention, des parcours existants sont proches :</p>
       <ul className="mt-1 list-disc pl-5">
         {duplicates.map((duplicate) => (
@@ -266,42 +276,43 @@ export const ParcoursApp = () => {
   };
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-6 p-6">
-      <header>
-        <h1 className="text-3xl font-semibold">Parcours club vélo</h1>
-        <p className="mt-1 text-slate-600">
-          Importez vos GPX OpenRunner, évitez les doublons et générez de nouveaux tracés.
+    <main className="mx-auto flex max-w-5xl flex-col gap-8 px-4 py-8 sm:px-6">
+      <header className="border-b border-slate-200 pb-6">
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900">Parcours club vélo</h1>
+        <p className="mt-2 max-w-2xl text-slate-600">
+          Importez vos GPX OpenRunner et générez de nouveaux tracés cyclables, avec carte, vent et
+          export GPX.
         </p>
       </header>
 
       {error ? (
-        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-red-800">
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           {error}
         </p>
       ) : null}
 
       <section className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-lg border p-4">
-          <h2 className="text-xl font-semibold">Importer un parcours</h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Sélectionnez un ou plusieurs fichiers GPX exportés depuis OpenRunner.
+        <div className={cardClass}>
+          <h2 className={sectionTitleClass}>Importer des parcours</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Sélectionnez des fichiers GPX ou un dossier exporté depuis OpenRunner.
           </p>
           <input
             type="file"
             accept=".gpx,application/gpx+xml"
             multiple
-            className="mt-4 block w-full text-sm"
+            className="mt-4 block w-full text-sm text-slate-700"
             onChange={(event) => {
               handleImportFiles(Array.from(event.target.files ?? []));
               event.target.value = "";
             }}
           />
-          <label className="mt-3 flex flex-col gap-1 text-sm">
+          <label className={`${labelClass} mt-4`}>
             Importer un dossier de GPX
             <input
               ref={directoryInputRef}
               type="file"
-              className="mt-1 block w-full text-sm"
+              className="mt-1 block w-full text-sm font-normal text-slate-700"
               onChange={(event) => {
                 const files = Array.from(event.target.files ?? []).filter((file) =>
                   file.name.toLowerCase().endsWith(".gpx")
@@ -310,19 +321,21 @@ export const ParcoursApp = () => {
                 event.target.value = "";
               }}
             />
-            <span className="text-xs text-slate-500">
+            <span className="text-xs font-normal text-slate-500">
               Sélectionne le dossier contenant les fichiers .gpx exportés d’OpenRunner.
             </span>
           </label>
-          {importMutation.isPending ? <p className="mt-2 text-sm">Import en cours…</p> : null}
+          {importMutation.isPending ? <p className="mt-3 text-sm text-slate-500">Import en cours…</p> : null}
           {importResult ? (
-            <div className="mt-4 flex flex-col gap-3">
+            <div className="mt-5 flex flex-col gap-3 rounded-xl bg-slate-50 p-4">
               {importResult.results.map((result) => (
                 <div key={result.parcours.id}>
-                  <p className="text-sm">
+                  <p className="text-sm font-medium text-slate-900">
                     {result.parcours.name} importé ({(result.parcours.distance_m / 1000).toFixed(1)} km).
                   </p>
-                  <DuplicateList duplicates={result.duplicates} />
+                  <div className="mt-2">
+                    <DuplicateList duplicates={result.duplicates} />
+                  </div>
                 </div>
               ))}
               {importResult.errors.map((importError) => (
@@ -334,19 +347,19 @@ export const ParcoursApp = () => {
           ) : null}
         </div>
 
-        <div className="rounded-lg border p-4">
-          <h2 className="text-xl font-semibold">Générer un parcours</h2>
-          <form className="mt-4 flex flex-col gap-3" onSubmit={submitGenerate}>
-            <label className="flex flex-col gap-1 text-sm">
+        <div className={cardClass}>
+          <h2 className={sectionTitleClass}>Générer un parcours</h2>
+          <form className="mt-5 flex flex-col gap-4" onSubmit={submitGenerate}>
+            <label className={labelClass}>
               Nom
               <input
                 required
                 value={form.name}
                 onChange={(event) => updateForm("name", event.target.value)}
-                className="rounded-md border px-3 py-2"
+                className={inputClass}
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <label className={labelClass}>
               Distance (km)
               <input
                 required
@@ -356,35 +369,35 @@ export const ParcoursApp = () => {
                 step="0.1"
                 value={form.distanceKm}
                 onChange={(event) => updateForm("distanceKm", event.target.value)}
-                className="rounded-md border px-3 py-2"
+                className={inputClass}
               />
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <label className={labelClass}>
               Forme
               <select
                 value={form.shape}
                 onChange={(event) => updateForm("shape", event.target.value)}
-                className="rounded-md border px-3 py-2"
+                className={inputClass}
               >
                 <option value="boucle">Boucle</option>
                 <option value="aller_retour">Aller-retour</option>
                 <option value="ligne">Ligne</option>
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-sm">
+            <label className={labelClass}>
               Date et heure de départ (optionnel)
               <input
                 type="datetime-local"
                 value={form.departureAt}
                 onChange={(event) => updateForm("departureAt", event.target.value)}
-                className="rounded-md border px-3 py-2"
+                className={inputClass}
               />
-              <span className="text-xs text-slate-500">
+              <span className="text-xs font-normal text-slate-500">
                 Permet d’orienter la boucle : vent de face possible sur la première moitié, dans le
                 dos sur la deuxième.
               </span>
             </label>
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex items-start gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
                 checked={form.avoidNationalRoads}
@@ -394,7 +407,7 @@ export const ParcoursApp = () => {
                     avoidNationalRoads: event.target.checked,
                   }))
                 }
-                className="mt-1 h-4 w-4"
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
               <span>
                 Éviter les routes nationales / principales (ex. N10)
@@ -404,7 +417,7 @@ export const ParcoursApp = () => {
               </span>
             </label>
             <div className="grid grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1 text-sm">
+              <label className={labelClass}>
                 Départ latitude
                 <input
                   required
@@ -412,10 +425,10 @@ export const ParcoursApp = () => {
                   step="any"
                   value={form.startLat}
                   onChange={(event) => updateForm("startLat", event.target.value)}
-                  className="rounded-md border px-3 py-2"
+                  className={inputClass}
                 />
               </label>
-              <label className="flex flex-col gap-1 text-sm">
+              <label className={labelClass}>
                 Départ longitude
                 <input
                   required
@@ -423,13 +436,13 @@ export const ParcoursApp = () => {
                   step="any"
                   value={form.startLon}
                   onChange={(event) => updateForm("startLon", event.target.value)}
-                  className="rounded-md border px-3 py-2"
+                  className={inputClass}
                 />
               </label>
             </div>
             <button
               type="button"
-              className="rounded-md border px-3 py-2 text-sm"
+              className={secondaryButtonClass}
               onClick={() => setPicker((current) => (current === "start" ? null : "start"))}
             >
               {picker === "start" ? "Clique sur la carte pour choisir le départ" : "Choisir le départ sur la carte"}
@@ -437,7 +450,7 @@ export const ParcoursApp = () => {
             {form.shape !== "boucle" ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className={labelClass}>
                     Arrivée latitude
                     <input
                       required
@@ -445,10 +458,10 @@ export const ParcoursApp = () => {
                       step="any"
                       value={form.endLat}
                       onChange={(event) => updateForm("endLat", event.target.value)}
-                      className="rounded-md border px-3 py-2"
+                      className={inputClass}
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-sm">
+                  <label className={labelClass}>
                     Arrivée longitude
                     <input
                       required
@@ -456,13 +469,13 @@ export const ParcoursApp = () => {
                       step="any"
                       value={form.endLon}
                       onChange={(event) => updateForm("endLon", event.target.value)}
-                      className="rounded-md border px-3 py-2"
+                      className={inputClass}
                     />
                   </label>
                 </div>
                 <button
                   type="button"
-                  className="rounded-md border px-3 py-2 text-sm"
+                  className={secondaryButtonClass}
                   onClick={() => setPicker((current) => (current === "end" ? null : "end"))}
                 >
                   {picker === "end"
@@ -474,25 +487,31 @@ export const ParcoursApp = () => {
             <button
               type="submit"
               disabled={generateMutation.isPending}
-              className="mt-2 rounded-md bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+              className={primaryButtonClass}
             >
               {generateMutation.isPending ? "Génération…" : "Générer le tracé"}
             </button>
           </form>
           {generateResult ? (
-            <div className="mt-4 flex flex-col gap-3">
-              <p className="text-sm">
+            <div className="mt-5 flex flex-col gap-3 rounded-xl bg-slate-50 p-4">
+              <p className="text-sm font-medium text-slate-900">
+                {generateResult.parcours.name} est enregistré ({(generateResult.parcours.distance_m / 1000).toFixed(1)} km).
+              </p>
+              <p className="text-sm text-slate-600">
                 {generateResult.routing_mode === "demo"
                   ? "Tracé généré en mode démo."
-                  : "Itinéraire calculé avec Valhalla."}{" "}
-                {(generateResult.parcours.distance_m / 1000).toFixed(1)} km.
+                  : "Itinéraire calculé avec Valhalla."}
               </p>
-              {generateResult.warning ? <p className="text-sm text-amber-800">{generateResult.warning}</p> : null}
+              {generateResult.warning ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  {generateResult.warning}
+                </p>
+              ) : null}
               {generateResult.wind ? (
-                <p className="rounded-md bg-sky-50 p-2 text-sm text-sky-800">{generateResult.wind.summary}</p>
+                <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-800">{generateResult.wind.summary}</p>
               ) : null}
               {generateResult.parcours.cycleway_distance_m ? (
-                <p className="rounded-md bg-green-50 p-2 text-sm text-green-800">
+                <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800">
                   Piste cyclable sur {(generateResult.parcours.cycleway_distance_m / 1000).toFixed(1)} km.
                 </p>
               ) : null}
@@ -502,26 +521,30 @@ export const ParcoursApp = () => {
         </div>
       </section>
 
-      <section>
-        <h2 className="mb-3 text-xl font-semibold">Carte des parcours</h2>
-        <CitySearch onSelect={handleCitySelect} />
+      <section className={cardClass}>
+        <h2 className={sectionTitleClass}>Carte des parcours</h2>
+        <div className="mt-4">
+          <CitySearch onSelect={handleCitySelect} />
+        </div>
         {picker ? (
-          <p className="mb-2 rounded-md bg-blue-50 p-2 text-sm text-blue-800">
+          <p className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
             Clique sur la carte pour choisir {picker === "start" ? "le départ" : "l’arrivée"}.
           </p>
         ) : null}
-        <ClientOnly fallback={<MapFallback />}>
-          <Suspense fallback={<MapFallback />}>
-            <RouteMap
-              routes={routes}
-              start={startPoint}
-              end={endPoint}
-              focus={mapFocus}
-              onMapClick={picker ? handleMapClick : undefined}
-            />
-          </Suspense>
-        </ClientOnly>
-        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+        <div className="mt-4 overflow-hidden rounded-lg border border-slate-200">
+          <ClientOnly fallback={<MapFallback />}>
+            <Suspense fallback={<MapFallback />}>
+              <RouteMap
+                routes={routes}
+                start={startPoint}
+                end={endPoint}
+                focus={mapFocus}
+                onMapClick={picker ? handleMapClick : undefined}
+              />
+            </Suspense>
+          </ClientOnly>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-500">
           {ROAD_TYPE_ORDER.map((kind) => (
             <span key={kind} className="flex items-center gap-1">
               <span
@@ -535,45 +558,59 @@ export const ParcoursApp = () => {
       </section>
 
       <section>
-        <h2 className="mb-3 text-xl font-semibold">Parcours enregistrés</h2>
-        {routesQuery.isLoading ? <p>Chargement…</p> : null}
-        {routesQuery.isError ? <p role="alert">{errorMessage(routesQuery.error)}</p> : null}
-        {!routesQuery.isLoading && routes.length === 0 ? <p>Aucun parcours enregistré pour le moment.</p> : null}
-        <ul className="flex flex-col gap-2">
-          {routes.map((route) => (
-            <li key={route.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-              <div>
-                <p className="font-medium">{route.name}</p>
-                <p className="text-sm text-slate-600">
-                  {(route.distance_m / 1000).toFixed(1)} km · {shapeLabels[route.shape]} ·{" "}
-                  {route.source === "import" ? "Importé" : "Généré"}
-                </p>
-                {route.cycleway_distance_m ? (
-                  <p className="mt-1 text-xs text-green-700">
-                    Piste cyclable : {(route.cycleway_distance_m / 1000).toFixed(1)} km
+        <h2 className={sectionTitleClass}>
+          Parcours enregistrés
+          <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+            {routes.length}
+          </span>
+        </h2>
+        <div className="mt-4">
+          {routesQuery.isLoading ? <p className="text-sm text-slate-500">Chargement…</p> : null}
+          {routesQuery.isError ? <p role="alert" className="text-sm text-red-700">{errorMessage(routesQuery.error)}</p> : null}
+          {!routesQuery.isLoading && routes.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+              Aucun parcours enregistré pour le moment.
+            </p>
+          ) : null}
+          <ul className="flex flex-col gap-3">
+            {routes.map((route) => (
+              <li
+                key={route.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">{route.name}</p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {(route.distance_m / 1000).toFixed(1)} km · {shapeLabels[route.shape]} ·{" "}
+                    {route.source === "import" ? "Importé" : "Généré"}
                   </p>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="rounded-md border px-3 py-1 text-sm"
-                  onClick={() => void downloadGpx(route)}
-                >
-                  Télécharger GPX
-                </button>
-                <button
-                  type="button"
-                  disabled={deleteMutation.isPending}
-                  className="rounded-md border border-red-300 px-3 py-1 text-sm text-red-700 disabled:opacity-50"
-                  onClick={() => deleteRoute(route)}
-                >
-                  {deleteMutation.isPending ? "Suppression…" : "Supprimer"}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+                  {route.cycleway_distance_m ? (
+                    <p className="mt-1 text-xs text-green-700">
+                      Piste cyclable : {(route.cycleway_distance_m / 1000).toFixed(1)} km
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    onClick={() => void downloadGpx(route)}
+                  >
+                    Télécharger GPX
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleteMutation.isPending}
+                    className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    onClick={() => deleteRoute(route)}
+                  >
+                    {deleteMutation.isPending ? "Suppression…" : "Supprimer"}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       </section>
     </main>
   );
