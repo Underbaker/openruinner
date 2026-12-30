@@ -118,7 +118,10 @@ def test_demo_generation_respects_distance_and_shape(monkeypatch: pytest.MonkeyP
     assert generated_return.coordinates[0] == pytest.approx(generated_return.coordinates[-1])
 
 
-def test_generation_uses_public_valhalla_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("avoid_national_roads", "expected_use_roads"), [(False, 0.25), (True, 0.0)])
+def test_generation_uses_public_valhalla_by_default(
+    monkeypatch: pytest.MonkeyPatch, avoid_national_roads: bool, expected_use_roads: float
+) -> None:
     monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
     requests: list[httpx.Request] = []
     real_client = httpx.AsyncClient
@@ -141,10 +144,13 @@ def test_generation_uses_public_valhalla_by_default(monkeypatch: pytest.MonkeyPa
         shape="ligne",
         start=(45.0, 6.0),
         end=(45.0, 6.1),
+        avoid_national_roads=avoid_national_roads,
     )
     generated = asyncio.run(generate_route(request))
 
     assert generated.routing_mode == "valhalla"
     assert len(requests) == 1
     assert str(requests[0].url) == "https://valhalla1.openstreetmap.de/route"
-    assert json.loads(requests[0].content)["costing"] == "bicycle"
+    payload = json.loads(requests[0].content)
+    assert payload["costing"] == "bicycle"
+    assert payload["costing_options"]["bicycle"]["use_roads"] == expected_use_roads

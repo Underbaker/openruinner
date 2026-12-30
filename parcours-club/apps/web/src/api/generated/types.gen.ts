@@ -51,6 +51,10 @@ export type DuplicateWarning = {
  */
 export type GenerateRequest = {
     /**
+     * Avoid National Roads
+     */
+    avoid_national_roads?: boolean;
+    /**
      * Distance Km
      */
     distance_km: number;
@@ -286,6 +290,36 @@ export type ParcoursImportRouteResponses = {
 };
 
 export type ParcoursImportRouteResponse = ParcoursImportRouteResponses[keyof ParcoursImportRouteResponses];
+
+export type ParcoursDeleteRouteData = {
+    body?: never;
+    path: {
+        /**
+         * Parcours Id
+         */
+        parcours_id: string;
+    };
+    query?: never;
+    url: '/api/parcours/{parcours_id}';
+};
+
+export type ParcoursDeleteRouteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ParcoursDeleteRouteError = ParcoursDeleteRouteErrors[keyof ParcoursDeleteRouteErrors];
+
+export type ParcoursDeleteRouteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ParcoursDeleteRouteResponse = ParcoursDeleteRouteResponses[keyof ParcoursDeleteRouteResponses];
 
 export type ParcoursExportRouteData = {
     body?: never;

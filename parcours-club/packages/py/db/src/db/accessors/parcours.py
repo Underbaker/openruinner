@@ -23,3 +23,13 @@ async def add_parcours(parcours: Parcours) -> Parcours:
 async def get_parcours(parcours_id: UUID) -> Parcours | None:
     async with get_session_maker()() as session:
         return await session.get(Parcours, parcours_id)
+
+
+async def delete_parcours(parcours_id: UUID) -> bool:
+    async with get_session_maker()() as session:
+        parcours = await session.get(Parcours, parcours_id)
+        if parcours is None:
+            return False
+        await session.delete(parcours)
+        await session.commit()
+        return True

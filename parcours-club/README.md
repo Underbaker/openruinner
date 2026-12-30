@@ -37,6 +37,10 @@ VALHALLA_BASE_URL=http://localhost:8002
 
 La valeur `VALHALLA_BASE_URL=demo` active uniquement un mode de test hors ligne qui ne suit pas les routes.
 
+La case **« Éviter les routes nationales / principales »** demande à Valhalla de privilégier les pistes cyclables et les routes secondaires. Valhalla ne peut pas garantir l’exclusion absolue d’une route comme la N10 si aucun itinéraire alternatif n’existe.
+
+Les parcours enregistrés peuvent être téléchargés ou supprimés depuis la liste ; la suppression demande une confirmation.
+
 Ne committe jamais les valeurs secrètes de `.env`.
 
 ## Tests

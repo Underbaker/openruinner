@@ -74,6 +74,11 @@
       },
       "GenerateRequest": {
         "properties": {
+          "avoid_national_roads": {
+            "default": false,
+            "title": "Avoid National Roads",
+            "type": "boolean"
+          },
           "distance_km": {
             "exclusiveMinimum": 0.0,
             "maximum": 1000.0,
@@ -494,6 +499,42 @@
           }
         },
         "summary": "Import Route",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/api/parcours/{parcours_id}": {
+      "delete": {
+        "operationId": "parcours_delete_route",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "parcours_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Parcours Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Route",
         "tags": [
           "parcours"
         ]

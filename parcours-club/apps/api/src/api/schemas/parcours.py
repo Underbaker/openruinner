@@ -38,6 +38,7 @@ class GenerateRequest(BaseModel):
     shape: RouteShape
     start: Coordinate
     end: Coordinate | None = None
+    avoid_national_roads: bool = False
 
 
 class GenerateResponse(ImportResponse):

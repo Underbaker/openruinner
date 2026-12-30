@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 import { CitySearch } from "@/components/CitySearch";
 import type { CityResult } from "@/components/city-search";
 import {
+  parcoursDeleteRoute,
   parcoursGenerateRoute,
   parcoursImportRoute,
   parcoursListRoutes,
@@ -43,6 +44,7 @@ type FormState = {
   startLon: string;
   endLat: string;
   endLon: string;
+  avoidNationalRoads: boolean;
 };
 
 const initialForm: FormState = {
@@ -53,6 +55,7 @@ const initialForm: FormState = {
   startLon: "",
   endLat: "",
   endLon: "",
+  avoidNationalRoads: false,
 };
 
 type LocationField = "start" | "end";
@@ -174,6 +177,27 @@ export const ParcoursApp = () => {
     onError: (cause) => setError(errorMessage(cause)),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (route: ParcoursResponse) =>
+      unwrap(
+        parcoursDeleteRoute({
+          path: { parcours_id: route.id },
+          throwOnError: true,
+        })
+      ),
+    onSuccess: (_data, route) => {
+      setError(null);
+      if (generateResult?.parcours.id === route.id) {
+        setGenerateResult(null);
+      }
+      if (importResult?.parcours.id === route.id) {
+        setImportResult(null);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["parcours"] });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
   const updateForm = (field: keyof FormState, value: string) => {
     if (field === "startLat" || field === "startLon" || field === "endLat" || field === "endLon") {
       setMapFocus(null);
@@ -191,9 +215,16 @@ export const ParcoursApp = () => {
       distance_km: Number(form.distanceKm),
       shape: form.shape,
       start,
+      avoid_national_roads: form.avoidNationalRoads,
       ...(end ? { end } : {}),
     };
     generateMutation.mutate(payload);
+  };
+
+  const deleteRoute = (route: ParcoursResponse) => {
+    if (window.confirm(`Supprimer le parcours « ${route.name} » ?`)) {
+      deleteMutation.mutate(route);
+    }
   };
 
   const downloadGpx = async (route: ParcoursResponse) => {
@@ -296,6 +327,25 @@ export const ParcoursApp = () => {
                 <option value="aller_retour">Aller-retour</option>
                 <option value="ligne">Ligne</option>
               </select>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.avoidNationalRoads}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    avoidNationalRoads: event.target.checked,
+                  }))
+                }
+                className="mt-1 h-4 w-4"
+              />
+              <span>
+                Éviter les routes nationales / principales (ex. N10)
+                <span className="mt-1 block text-xs text-slate-500">
+                  Privilégie les pistes cyclables et les routes secondaires.
+                </span>
+              </span>
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1 text-sm">
@@ -424,13 +474,23 @@ export const ParcoursApp = () => {
                   {route.source === "import" ? "Importé" : "Généré"}
                 </p>
               </div>
-              <button
-                type="button"
-                className="rounded-md border px-3 py-1 text-sm"
-                onClick={() => void downloadGpx(route)}
-              >
-                Télécharger GPX
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="rounded-md border px-3 py-1 text-sm"
+                  onClick={() => void downloadGpx(route)}
+                >
+                  Télécharger GPX
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteMutation.isPending}
+                  className="rounded-md border border-red-300 px-3 py-1 text-sm text-red-700 disabled:opacity-50"
+                  onClick={() => deleteRoute(route)}
+                >
+                  {deleteMutation.isPending ? "Suppression…" : "Supprimer"}
+                </button>
+              </div>
             </li>
           ))}
         </ul>

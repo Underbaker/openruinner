@@ -95,6 +95,9 @@ async def generate_route(request: GenerateRequest) -> GeneratedRoute:
                 json={
                     "locations": [{"lat": point[0], "lon": point[1]} for point in locations],
                     "costing": "bicycle",
+                    "costing_options": {
+                        "bicycle": {"use_roads": 0.0 if request.avoid_national_roads else 0.25}
+                    },
                     "directions_options": {"units": "kilometers"},
                 },
             )

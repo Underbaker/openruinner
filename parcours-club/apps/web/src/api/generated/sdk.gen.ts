@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { HealthData, HealthResponses, ParcoursExportRouteData, ParcoursExportRouteErrors, ParcoursExportRouteResponses, ParcoursGenerateRouteData, ParcoursGenerateRouteErrors, ParcoursGenerateRouteResponses, ParcoursImportRouteData, ParcoursImportRouteErrors, ParcoursImportRouteResponses, ParcoursListRoutesData, ParcoursListRoutesResponses } from './types.gen';
+import type { HealthData, HealthResponses, ParcoursDeleteRouteData, ParcoursDeleteRouteErrors, ParcoursDeleteRouteResponses, ParcoursExportRouteData, ParcoursExportRouteErrors, ParcoursExportRouteResponses, ParcoursGenerateRouteData, ParcoursGenerateRouteErrors, ParcoursGenerateRouteResponses, ParcoursImportRouteData, ParcoursImportRouteErrors, ParcoursImportRouteResponses, ParcoursListRoutesData, ParcoursListRoutesResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -55,6 +55,11 @@ export const parcoursImportRoute = <ThrowOnError extends boolean = false>(option
         ...options.headers
     }
 });
+
+/**
+ * Delete Route
+ */
+export const parcoursDeleteRoute = <ThrowOnError extends boolean = false>(options: Options<ParcoursDeleteRouteData, ThrowOnError>): RequestResult<ParcoursDeleteRouteResponses, ParcoursDeleteRouteErrors, ThrowOnError> => (options.client ?? client).delete<ParcoursDeleteRouteResponses, ParcoursDeleteRouteErrors, ThrowOnError>({ url: '/api/parcours/{parcours_id}', ...options });
 
 /**
  * Export Route

@@ -26,9 +26,17 @@ def client_and_records(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[TestC
     async def get_mock(parcours_id):
         return next((record for record in records if str(record.id) == str(parcours_id)), None)
 
+    async def delete_mock(parcours_id):
+        for index, record in enumerate(records):
+            if str(record.id) == str(parcours_id):
+                records.pop(index)
+                return True
+        return False
+
     monkeypatch.setattr(parcours_router, "list_parcours", list_mock)
     monkeypatch.setattr(parcours_router, "add_parcours", add_mock)
     monkeypatch.setattr(parcours_router, "get_parcours", get_mock)
+    monkeypatch.setattr(parcours_router, "delete_parcours", delete_mock)
     app: FastAPI = build_app()
     app.dependency_overrides[require_caller] = lambda: None
     with TestClient(app) as client:
@@ -62,6 +70,23 @@ def test_import_list_duplicate_and_export(client_and_records) -> None:
     assert exported.headers["content-type"].startswith("application/gpx+xml")
     assert "Boucle test" in exported.text
     assert "<trkpt" in exported.text
+
+
+def test_delete_route(client_and_records) -> None:
+    client, records = client_and_records
+    imported = client.post(
+        "/api/parcours/import",
+        files={"file": ("boucle.gpx", LOOP_GPX.encode(), "application/gpx+xml")},
+    )
+    assert imported.status_code == 200
+    parcours_id = records[0].id
+
+    response = client.delete(f"/api/parcours/{parcours_id}")
+
+    assert response.status_code == 204
+    assert records == []
+    assert client.get(f"/api/parcours/{parcours_id}/gpx").status_code == 404
+    assert client.delete(f"/api/parcours/{parcours_id}").status_code == 404
 
 
 def test_generate_demo_route(client_and_records, monkeypatch: pytest.MonkeyPatch) -> None:

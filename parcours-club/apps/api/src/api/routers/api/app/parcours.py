@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from db.accessors.parcours import add_parcours, get_parcours, list_parcours
+from db.accessors.parcours import add_parcours, delete_parcours, get_parcours, list_parcours
 from db.models.parcours import Parcours
 
 from api.schemas.parcours import (
@@ -85,6 +85,13 @@ async def generate_route(payload: GenerateRequest) -> GenerateResponse:
         routing_mode=generated.routing_mode,
         warning=generated.warning,
     )
+
+
+@router.delete("/{parcours_id}", status_code=204)
+async def delete_route(parcours_id: UUID) -> Response:
+    if not await delete_parcours(parcours_id):
+        raise HTTPException(status_code=404, detail="Parcours introuvable")
+    return Response(status_code=204)
 
 
 @router.get("/{parcours_id}/gpx")
