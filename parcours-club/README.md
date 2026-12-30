@@ -27,13 +27,15 @@ La recherche du lieu de départ utilise Photon/OpenStreetMap, sans clé API. Ell
 
 ## Routage
 
-Sans configuration, l’application utilise un **mode démo** pour tester l’import, la carte, les doublons, la génération et l’export GPX.
+Par défaut, les tracés sont calculés avec le service Valhalla public et le profil `bicycle`, pour suivre les routes praticables à vélo. Une connexion Internet est nécessaire, sans clé API.
 
-Pour de vrais itinéraires open-source, installe Valhalla avec le profil `bicycle`, puis renseigne dans `.env` :
+Pour utiliser ton propre serveur Valhalla local, renseigne dans `.env` :
 
 ```bash
 VALHALLA_BASE_URL=http://localhost:8002
 ```
+
+La valeur `VALHALLA_BASE_URL=demo` active uniquement un mode de test hors ligne qui ne suit pas les routes.
 
 Ne committe jamais les valeurs secrètes de `.env`.
 

@@ -1,6 +1,8 @@
 import asyncio
+import json
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from api.schemas.parcours import GenerateRequest
@@ -91,7 +93,7 @@ def test_duplicate_detection_exact_close_and_distinct() -> None:
 
 
 def test_demo_generation_respects_distance_and_shape(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    monkeypatch.setenv("VALHALLA_BASE_URL", "demo")
     loop = GenerateRequest(name="Boucle", distance_km=10, shape="boucle", start=(45.0, 6.0))
     generated = asyncio.run(generate_route(loop))
     assert generated.routing_mode == "demo"
@@ -114,3 +116,35 @@ def test_demo_generation_respects_distance_and_shape(monkeypatch: pytest.MonkeyP
     generated_return = asyncio.run(generate_route(out_and_back))
     assert path_distance_m(generated_return.coordinates) == pytest.approx(12_000, rel=0.05)
     assert generated_return.coordinates[0] == pytest.approx(generated_return.coordinates[-1])
+
+
+def test_generation_uses_public_valhalla_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    requests: list[httpx.Request] = []
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"trip": {"legs": [{"shape": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"}]}},
+            request=request,
+        )
+
+    def client_factory(timeout: float) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    request = GenerateRequest(
+        name="Ligne",
+        distance_km=20,
+        shape="ligne",
+        start=(45.0, 6.0),
+        end=(45.0, 6.1),
+    )
+    generated = asyncio.run(generate_route(request))
+
+    assert generated.routing_mode == "valhalla"
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://valhalla1.openstreetmap.de/route"
+    assert json.loads(requests[0].content)["costing"] == "bicycle"

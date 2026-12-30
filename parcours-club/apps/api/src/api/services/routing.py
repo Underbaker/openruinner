@@ -14,6 +14,8 @@ from api.services.geo import (
     path_distance_m,
 )
 
+DEFAULT_VALHALLA_BASE_URL = "https://valhalla1.openstreetmap.de"
+
 
 @dataclass
 class GeneratedRoute:
@@ -77,12 +79,12 @@ def _valhalla_coordinates(payload: dict) -> list[Coordinate]:
 
 
 async def generate_route(request: GenerateRequest) -> GeneratedRoute:
-    base_url = os.environ.get("VALHALLA_BASE_URL", "").strip()
-    if not base_url:
+    base_url = os.environ.get("VALHALLA_BASE_URL", "").strip() or DEFAULT_VALHALLA_BASE_URL
+    if base_url == "demo":
         return GeneratedRoute(
             coordinates=_demo_coordinates(request),
             routing_mode="demo",
-            warning="Mode démo : configurez VALHALLA_BASE_URL pour des itinéraires réels.",
+            warning="Mode démo explicite : le tracé ne suit pas les routes.",
         )
 
     locations = _locations(request)

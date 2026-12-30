@@ -66,7 +66,7 @@ def test_import_list_duplicate_and_export(client_and_records) -> None:
 
 def test_generate_demo_route(client_and_records, monkeypatch: pytest.MonkeyPatch) -> None:
     client, records = client_and_records
-    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    monkeypatch.setenv("VALHALLA_BASE_URL", "demo")
     response = client.post(
         "/api/parcours/generate",
         json={
