@@ -49,6 +49,20 @@ const initialForm: FormState = {
   endLon: "",
 };
 
+type LocationField = "start" | "end";
+
+const toPoint = (lat: string, lon: string): [number, number] | null => {
+  if (lat === "" || lon === "") {
+    return null;
+  }
+  const parsedLat = Number(lat);
+  const parsedLon = Number(lon);
+  if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLon)) {
+    return null;
+  }
+  return [parsedLat, parsedLon];
+};
+
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : "Une erreur est survenue.";
 
@@ -82,12 +96,32 @@ export const ParcoursApp = () => {
   const [importResult, setImportResult] = useState<ImportResponse | null>(null);
   const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [picker, setPicker] = useState<LocationField | null>(null);
 
   const routesQuery = useQuery({
     queryKey: ["parcours"],
     queryFn: () => unwrap(parcoursListRoutes({ throwOnError: true })),
   });
   const routes = routesQuery.data ?? [];
+  const startPoint = toPoint(form.startLat, form.startLon);
+  const endPoint = toPoint(form.endLat, form.endLon);
+
+  const handleMapClick = (point: [number, number]) => {
+    if (picker === "start") {
+      setForm((current) => ({
+        ...current,
+        startLat: point[0].toFixed(6),
+        startLon: point[1].toFixed(6),
+      }));
+    } else if (picker === "end") {
+      setForm((current) => ({
+        ...current,
+        endLat: point[0].toFixed(6),
+        endLon: point[1].toFixed(6),
+      }));
+    }
+    setPicker(null);
+  };
 
   const importMutation = useMutation({
     mutationFn: (file: File) =>
@@ -257,31 +291,49 @@ export const ParcoursApp = () => {
                 />
               </label>
             </div>
+            <button
+              type="button"
+              className="rounded-md border px-3 py-2 text-sm"
+              onClick={() => setPicker((current) => (current === "start" ? null : "start"))}
+            >
+              {picker === "start" ? "Clique sur la carte pour choisir le départ" : "Choisir le départ sur la carte"}
+            </button>
             {form.shape !== "boucle" ? (
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1 text-sm">
-                  Arrivée latitude
-                  <input
-                    required
-                    type="number"
-                    step="any"
-                    value={form.endLat}
-                    onChange={(event) => updateForm("endLat", event.target.value)}
-                    className="rounded-md border px-3 py-2"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  Arrivée longitude
-                  <input
-                    required
-                    type="number"
-                    step="any"
-                    value={form.endLon}
-                    onChange={(event) => updateForm("endLon", event.target.value)}
-                    className="rounded-md border px-3 py-2"
-                  />
-                </label>
-              </div>
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1 text-sm">
+                    Arrivée latitude
+                    <input
+                      required
+                      type="number"
+                      step="any"
+                      value={form.endLat}
+                      onChange={(event) => updateForm("endLat", event.target.value)}
+                      className="rounded-md border px-3 py-2"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-sm">
+                    Arrivée longitude
+                    <input
+                      required
+                      type="number"
+                      step="any"
+                      value={form.endLon}
+                      onChange={(event) => updateForm("endLon", event.target.value)}
+                      className="rounded-md border px-3 py-2"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-md border px-3 py-2 text-sm"
+                  onClick={() => setPicker((current) => (current === "end" ? null : "end"))}
+                >
+                  {picker === "end"
+                    ? "Clique sur la carte pour choisir l’arrivée"
+                    : "Choisir l’arrivée sur la carte"}
+                </button>
+              </>
             ) : null}
             <button
               type="submit"
@@ -308,9 +360,19 @@ export const ParcoursApp = () => {
 
       <section>
         <h2 className="mb-3 text-xl font-semibold">Carte des parcours</h2>
+        {picker ? (
+          <p className="mb-2 rounded-md bg-blue-50 p-2 text-sm text-blue-800">
+            Clique sur la carte pour choisir {picker === "start" ? "le départ" : "l’arrivée"}.
+          </p>
+        ) : null}
         <ClientOnly fallback={<MapFallback />}>
           <Suspense fallback={<MapFallback />}>
-            <RouteMap routes={routes} />
+            <RouteMap
+              routes={routes}
+              start={startPoint}
+              end={endPoint}
+              onMapClick={picker ? handleMapClick : undefined}
+            />
           </Suspense>
         </ClientOnly>
       </section>

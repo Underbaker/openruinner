@@ -1,6 +1,14 @@
 import { useEffect } from "react";
 import type { LatLngBoundsExpression } from "leaflet";
-import { MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
+import {
+  CircleMarker,
+  MapContainer,
+  Polyline,
+  TileLayer,
+  Tooltip,
+  useMap,
+  useMapEvents,
+} from "react-leaflet";
 
 import type { ParcoursResponse } from "@/api/generated";
 
@@ -8,28 +16,55 @@ import "leaflet/dist/leaflet.css";
 
 const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c", "#0891b2"];
 
+type Coordinate = [number, number];
 type MapRoute = Pick<ParcoursResponse, "id" | "name" | "coordinates">;
 
-const FitBounds = ({ routes }: { routes: MapRoute[] }) => {
+type RouteMapProps = {
+  routes: MapRoute[];
+  start?: Coordinate | null;
+  end?: Coordinate | null;
+  onMapClick?: (point: Coordinate) => void;
+};
+
+const FitBounds = ({ routes, start, end }: Pick<RouteMapProps, "routes" | "start" | "end">) => {
   const map = useMap();
 
   useEffect(() => {
-    const points = routes.flatMap((route) => route.coordinates);
-    if (points.length > 0) {
+    const points = [
+      ...routes.flatMap((route) => route.coordinates),
+      ...(start ? [start] : []),
+      ...(end ? [end] : []),
+    ];
+
+    const firstPoint = points[0];
+    if (firstPoint && points.length === 1) {
+      map.setView(firstPoint, 13);
+    } else if (points.length > 1) {
       map.fitBounds(points as LatLngBoundsExpression, { padding: [30, 30] });
     }
-  }, [map, routes]);
+  }, [map, routes, start, end]);
 
   return null;
 };
 
-export const RouteMap = ({ routes }: { routes: MapRoute[] }) => (
+const MapClickHandler = ({ onMapClick }: Pick<RouteMapProps, "onMapClick">) => {
+  useMapEvents({
+    click(event) {
+      onMapClick?.([event.latlng.lat, event.latlng.lng]);
+    },
+  });
+
+  return null;
+};
+
+export const RouteMap = ({ routes, start, end, onMapClick }: RouteMapProps) => (
   <MapContainer center={[45.8992, 6.1294]} zoom={12} className="h-96 w-full rounded-lg">
     <TileLayer
       attribution="&copy; OpenStreetMap"
       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
     />
-    <FitBounds routes={routes} />
+    <FitBounds routes={routes} start={start} end={end} />
+    <MapClickHandler onMapClick={onMapClick} />
     {routes.map((route, index) => (
       <Polyline
         key={route.id}
@@ -39,5 +74,23 @@ export const RouteMap = ({ routes }: { routes: MapRoute[] }) => (
         <Tooltip>{route.name}</Tooltip>
       </Polyline>
     ))}
+    {start ? (
+      <CircleMarker
+        center={start}
+        radius={8}
+        pathOptions={{ color: "#16a34a", fillColor: "#16a34a", fillOpacity: 0.9 }}
+      >
+        <Tooltip>Départ</Tooltip>
+      </CircleMarker>
+    ) : null}
+    {end ? (
+      <CircleMarker
+        center={end}
+        radius={8}
+        pathOptions={{ color: "#dc2626", fillColor: "#dc2626", fillOpacity: 0.9 }}
+      >
+        <Tooltip>Arrivée</Tooltip>
+      </CircleMarker>
+    ) : null}
   </MapContainer>
 );
