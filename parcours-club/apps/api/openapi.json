@@ -79,6 +79,18 @@
             "title": "Avoid National Roads",
             "type": "boolean"
           },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure At"
+          },
           "distance_km": {
             "exclusiveMinimum": 0.0,
             "maximum": 1000.0,
@@ -183,6 +195,16 @@
               }
             ],
             "title": "Warning"
+          },
+          "wind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -465,6 +487,39 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WindInfo": {
+        "properties": {
+          "direction_deg": {
+            "title": "Direction Deg",
+            "type": "number"
+          },
+          "headwind_first_half_kmh": {
+            "title": "Headwind First Half Kmh",
+            "type": "number"
+          },
+          "headwind_second_half_kmh": {
+            "title": "Headwind Second Half Kmh",
+            "type": "number"
+          },
+          "speed_kmh": {
+            "title": "Speed Kmh",
+            "type": "number"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "speed_kmh",
+          "direction_deg",
+          "headwind_first_half_kmh",
+          "headwind_second_half_kmh",
+          "summary"
+        ],
+        "title": "WindInfo",
         "type": "object"
       }
     }

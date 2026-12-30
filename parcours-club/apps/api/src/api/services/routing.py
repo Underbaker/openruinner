@@ -5,7 +5,7 @@ from math import ceil, pi
 import httpx
 from fastapi import HTTPException
 
-from api.schemas.parcours import Coordinate, GenerateRequest
+from api.schemas.parcours import Coordinate, GenerateRequest, WindInfo
 from api.services.geo import (
     decode_polyline,
     destination,
@@ -15,6 +15,7 @@ from api.services.geo import (
     path_distance_m,
 )
 from api.services.road_types import classify_road
+from api.services.wind import build_wind_info, request_wind, route_headwind_halves
 
 DEFAULT_VALHALLA_BASE_URL = "https://valhalla1.openstreetmap.de"
 MAX_AVOID_LOCATIONS = 50
@@ -28,6 +29,7 @@ class GeneratedRoute:
     routing_mode: str
     warning: str | None
     road_segments: list[dict]
+    wind: WindInfo | None = None
 
 
 def _loop_locations(request: GenerateRequest) -> list[Coordinate]:
@@ -289,15 +291,18 @@ async def _route_return(
         )
 
 
-async def _generate_loop_route(request: GenerateRequest, base_url: str) -> GeneratedRoute:
+async def _generate_loop_route(
+    request: GenerateRequest, base_url: str, wind: dict | None = None
+) -> GeneratedRoute:
     expected_m = request.distance_km * 1000
     radius = max(100.0, expected_m / (4.0 if expected_m < 20_000 else 2.5))
-    best: tuple[bool, int, float, list[Coordinate], list[dict]] | None = None
+    base_bearing = wind["direction_deg"] if wind else 90.0
+    best: tuple[bool, int, int, float, list[Coordinate], list[dict]] | None = None
 
     timeout = httpx.Timeout(120.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         for attempt in range(4):
-            destination_point = destination(request.start, 90 + attempt * 90, radius)
+            destination_point = destination(request.start, base_bearing + attempt * 90, radius)
             outbound_locations = _valhalla_locations(request, [request.start, destination_point])
             return_locations = _valhalla_locations(request, [destination_point, request.start])
             outbound_payload = await _post_valhalla_route(
@@ -327,14 +332,22 @@ async def _generate_loop_route(request: GenerateRequest, base_url: str) -> Gener
                 repetition = _repeated_road_runs(trace_payload.get("edges", []))
                 distance_m = path_distance_m(coordinates)
                 distance_error = abs(distance_m - expected_m) / expected_m
+                if wind is None:
+                    wind_bucket = 0
+                else:
+                    _, second_half_headwind = route_headwind_halves(
+                        coordinates, wind["speed_kmh"], wind["direction_deg"]
+                    )
+                    wind_bucket = round(second_half_headwind / 5)
                 candidate = (
                     distance_error > 0.2,
+                    wind_bucket,
                     repetition,
                     distance_error,
                     coordinates,
                     segments,
                 )
-                if best is None or candidate[:3] < best[:3]:
+                if best is None or candidate[:4] < best[:4]:
                     best = candidate
                 if distance_error > 0.2 or repetition <= 1:
                     break
@@ -343,15 +356,15 @@ async def _generate_loop_route(request: GenerateRequest, base_url: str) -> Gener
                     break
                 exclusions = updated_exclusions
 
-            if best is not None and not best[0] and best[1] <= 1:
+            if best is not None and not best[0] and best[1] <= 0 and best[2] <= 1:
                 break
-            if best is not None and best[2] > 0.2:
-                best_distance = path_distance_m(best[3]) or expected_m
+            if best is not None and best[3] > 0.2:
+                best_distance = path_distance_m(best[4]) or expected_m
                 radius *= min(2.0, max(0.5, expected_m / best_distance))
 
     if best is None:
         raise ValueError("Impossible de construire une boucle exploitable.")
-    _, repetition, distance_error, coordinates, segments = best
+    _, _, repetition, distance_error, coordinates, segments = best
     distance_m = path_distance_m(coordinates)
     warning = None
     if distance_error > 0.2:
@@ -380,39 +393,59 @@ async def generate_route(request: GenerateRequest) -> GeneratedRoute:
             road_segments=[],
         )
 
+    raw_wind, wind_warning = await request_wind(request)
     locations = _locations(request) if request.shape != "boucle" else []
     try:
         if request.shape == "boucle":
-            return await _generate_loop_route(request, base_url)
-        async with httpx.AsyncClient(timeout=30) as client:
-            payload = await _post_valhalla_route(
-                client,
-                base_url,
-                request,
-                _valhalla_locations(request, locations),
+            generated = await _generate_loop_route(request, base_url, raw_wind)
+        else:
+            async with httpx.AsyncClient(timeout=30) as client:
+                payload = await _post_valhalla_route(
+                    client,
+                    base_url,
+                    request,
+                    _valhalla_locations(request, locations),
+                )
+                coordinates = _valhalla_coordinates(payload)
+                road_segments: list[dict] = []
+                if len(coordinates) >= 2:
+                    trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
+                    road_segments = _road_segments(trace_payload, coordinates)
+            if len(coordinates) < 2:
+                raise HTTPException(status_code=502, detail="Valhalla n’a renvoyé aucune trace exploitable.")
+
+            distance_m = path_distance_m(coordinates)
+            expected_m = request.distance_km * 1000
+            warning = None
+            if abs(distance_m - expected_m) / expected_m > 0.2:
+                warning = (
+                    f"Distance réelle : {distance_m / 1000:.1f} km "
+                    f"(demandée : {request.distance_km:.1f} km)."
+                )
+            generated = GeneratedRoute(
+                coordinates=coordinates,
+                routing_mode="valhalla",
+                warning=warning,
+                road_segments=road_segments,
             )
-            coordinates = _valhalla_coordinates(payload)
-            road_segments: list[dict] = []
-            if len(coordinates) >= 2:
-                trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
-                road_segments = _road_segments(trace_payload, coordinates)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="Valhalla inaccessible ou réponse invalide.") from exc
 
-    if len(coordinates) < 2:
-        raise HTTPException(status_code=502, detail="Valhalla n’a renvoyé aucune trace exploitable.")
-
-    distance_m = path_distance_m(coordinates)
-    expected_m = request.distance_km * 1000
-    warning = None
-    if abs(distance_m - expected_m) / expected_m > 0.2:
-        warning = (
-            f"Distance réelle : {distance_m / 1000:.1f} km "
-            f"(demandée : {request.distance_km:.1f} km)."
-        )
-    return GeneratedRoute(
-        coordinates=coordinates,
-        routing_mode="valhalla",
-        warning=warning,
-        road_segments=road_segments,
-    )
+    if raw_wind is not None:
+        generated.wind = build_wind_info(generated.coordinates, raw_wind)
+        if request.shape != "boucle":
+            wind_notes: list[str] = []
+            if generated.wind.headwind_first_half_kmh > 15:
+                wind_notes.append(
+                    f"Vent de face sur la première moitié (~{generated.wind.headwind_first_half_kmh:.0f} km/h)."
+                )
+            if generated.wind.headwind_second_half_kmh > 15:
+                wind_notes.append(
+                    f"Vent de face sur la deuxième moitié (~{generated.wind.headwind_second_half_kmh:.0f} km/h) : prévois plus d’effort."
+                )
+            if wind_notes:
+                note = " ".join(wind_notes)
+                generated.warning = f"{generated.warning} {note}" if generated.warning else note
+    if wind_warning:
+        generated.warning = f"{generated.warning} {wind_warning}" if generated.warning else wind_warning
+    return generated

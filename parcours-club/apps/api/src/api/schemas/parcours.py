@@ -46,6 +46,14 @@ class ImportResponse(BaseModel):
     duplicates: list[DuplicateWarning]
 
 
+class WindInfo(BaseModel):
+    speed_kmh: float
+    direction_deg: float
+    headwind_first_half_kmh: float
+    headwind_second_half_kmh: float
+    summary: str
+
+
 class GenerateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     distance_km: float = Field(gt=0, le=1000)
@@ -53,8 +61,10 @@ class GenerateRequest(BaseModel):
     start: Coordinate
     end: Coordinate | None = None
     avoid_national_roads: bool = False
+    departure_at: datetime | None = None
 
 
 class GenerateResponse(ImportResponse):
     routing_mode: Literal["valhalla", "demo"]
     warning: str | None = None
+    wind: WindInfo | None = None

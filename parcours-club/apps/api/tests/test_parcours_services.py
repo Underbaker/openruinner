@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
@@ -7,7 +8,7 @@ import pytest
 
 from api.schemas.parcours import GenerateRequest, RoadSegment
 from api.services.duplicates import find_duplicates
-from api.services.geo import decode_polyline, encode_polyline, path_distance_m
+from api.services.geo import decode_polyline, destination, encode_polyline, path_distance_m
 from api.services.gpx import coordinates_to_gpx, parse_gpx
 from api.services.road_types import classify_road, cycleway_distance_m
 from api.services.routing import (
@@ -19,6 +20,7 @@ from api.services.routing import (
     _valhalla_locations,
     generate_route,
 )
+from api.services.wind import headwind_component_kmh, route_headwind_halves, wind_label
 from db.models.parcours import Parcours
 
 LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
@@ -305,3 +307,122 @@ def test_route_return_retries_with_fewer_exclusions() -> None:
     assert len(calls) == 2
     assert len(calls[0]["exclude_locations"]) == 20
     assert len(calls[1]["exclude_locations"]) == 10
+
+
+def test_headwind_component_and_label() -> None:
+    assert headwind_component_kmh(20, 0, 0) == pytest.approx(20)
+    assert headwind_component_kmh(20, 0, 180) == pytest.approx(-20)
+    assert headwind_component_kmh(20, 0, 90) == pytest.approx(0, abs=1e-9)
+    assert wind_label(0) == "Nord"
+    assert wind_label(90) == "Est"
+    assert wind_label(270) == "Ouest"
+    assert wind_label(359) == "Nord"
+
+
+def test_route_headwind_halves() -> None:
+    coordinates = [(45.0, 6.0), (45.001, 6.0), (45.002, 6.0), (45.001, 6.0), (45.0, 6.0)]
+    first_half, second_half = route_headwind_halves(coordinates, 20, 0)
+    assert first_half == pytest.approx(20)
+    assert second_half == pytest.approx(-20)
+
+
+def _install_wind_mock(
+    monkeypatch: pytest.MonkeyPatch,
+    outbound: list[tuple[float, float]],
+    returning: list[tuple[float, float]],
+    wind_speed: float = 20.0,
+    wind_direction: float = 0.0,
+) -> list[dict]:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    monkeypatch.delenv("OPEN_METEO_BASE_URL", raising=False)
+    start = outbound[0]
+    route_calls: list[dict] = []
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.open-meteo.com":
+            return httpx.Response(
+                200,
+                json={
+                    "hourly": {
+                        "time": ["2026-01-15T10:00"],
+                        "wind_speed_10m": [wind_speed],
+                        "wind_direction_10m": [wind_direction],
+                    }
+                },
+                request=request,
+            )
+        if request.url.path == "/route":
+            payload = json.loads(request.content)
+            route_calls.append(payload)
+            first = payload["locations"][0]
+            points = outbound if (first["lat"], first["lon"]) == start else returning
+            return httpx.Response(
+                200,
+                json={"trip": {"legs": [{"shape": encode_polyline(points)}]}},
+                request=request,
+            )
+        edges = [
+            {
+                "way_id": way_id,
+                "begin_shape_index": index,
+                "end_shape_index": index + 1,
+                "names": [f"Route {way_id}"],
+                "road_class": "residential",
+                "use": "road",
+                "cycle_lane": "none",
+                "bicycle_network": 0,
+            }
+            for index, way_id in enumerate([1, 2, 3, 1])
+        ]
+        return httpx.Response(200, json={"edges": edges}, request=request)
+
+    def client_factory(timeout: object) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    return route_calls
+
+
+def test_loop_generation_oriented_into_wind(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = (45.0, 6.0)
+    outbound = [start, (45.005, 6.0), (45.01, 6.0)]
+    returning = [outbound[-1], (45.005, 6.005), start]
+    route_calls = _install_wind_mock(monkeypatch, outbound, returning)
+    request = GenerateRequest(
+        name="Boucle",
+        distance_km=5,
+        shape="boucle",
+        start=start,
+        departure_at=datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc),
+    )
+
+    generated = asyncio.run(generate_route(request))
+
+    expected_destination = destination(start, 0, 1250)
+    first_destination = route_calls[0]["locations"][1]
+    assert first_destination["lat"] == pytest.approx(expected_destination[0])
+    assert first_destination["lon"] == pytest.approx(expected_destination[1])
+    assert generated.wind is not None
+    assert generated.wind.headwind_first_half_kmh > 0
+    assert generated.wind.headwind_second_half_kmh < 0
+
+
+def test_line_generation_warns_about_headwind(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = (45.0, 6.0)
+    end = (45.0, 6.01)
+    _install_wind_mock(monkeypatch, [start, end], [end, start], wind_speed=30.0, wind_direction=90.0)
+    request = GenerateRequest(
+        name="Ligne",
+        distance_km=2,
+        shape="ligne",
+        start=start,
+        end=end,
+        departure_at=datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc),
+    )
+
+    generated = asyncio.run(generate_route(request))
+
+    assert generated.wind is not None
+    assert generated.wind.speed_kmh == 30
+    assert "Vent de face sur la deuxième moitié" in (generated.warning or "")

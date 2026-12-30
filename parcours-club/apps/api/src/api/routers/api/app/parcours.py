@@ -103,6 +103,7 @@ async def generate_route(payload: GenerateRequest) -> GenerateResponse:
         duplicates=duplicates,
         routing_mode=generated.routing_mode,
         warning=generated.warning,
+        wind=generated.wind,
     )
 
 

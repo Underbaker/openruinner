@@ -51,6 +51,15 @@ bash tools/uv.sh run --all-packages python -m cli migrations
 
 Ne committe jamais les valeurs secrètes de `.env`.
 
+## Vent et date de départ
+
+Le formulaire de génération propose une date/heure de départ facultative. Elle déclenche une prévision de vent Open-Meteo (gratuit, sans clé API, jusqu’à 16 jours à l’avance) pour le lieu de départ.
+
+- Boucle : le tracé est orienté pour accepter du vent de face sur la première moitié et minimiser le vent de face sur la deuxième moitié (idéalement dans le dos).
+- Ligne / aller-retour : un avertissement signale un vent de face marqué sur l’une des moitiés.
+
+Le message « Vent » affiché après la génération résume la vitesse, la direction et le vent de face ou dans le dos de chaque moitié du parcours. `OPEN_METEO_BASE_URL` permet de changer de service de prévision.
+
 ## Tests
 
 ```bash

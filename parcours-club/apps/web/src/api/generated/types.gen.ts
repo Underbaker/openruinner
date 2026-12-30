@@ -55,6 +55,10 @@ export type GenerateRequest = {
      */
     avoid_national_roads?: boolean;
     /**
+     * Departure At
+     */
+    departure_at?: string | null;
+    /**
      * Distance Km
      */
     distance_km: number;
@@ -99,6 +103,7 @@ export type GenerateResponse = {
      * Warning
      */
     warning?: string | null;
+    wind?: WindInfo | null;
 };
 
 /**
@@ -251,6 +256,32 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+};
+
+/**
+ * WindInfo
+ */
+export type WindInfo = {
+    /**
+     * Direction Deg
+     */
+    direction_deg: number;
+    /**
+     * Headwind First Half Kmh
+     */
+    headwind_first_half_kmh: number;
+    /**
+     * Headwind Second Half Kmh
+     */
+    headwind_second_half_kmh: number;
+    /**
+     * Speed Kmh
+     */
+    speed_kmh: number;
+    /**
+     * Summary
+     */
+    summary: string;
 };
 
 export type HealthData = {

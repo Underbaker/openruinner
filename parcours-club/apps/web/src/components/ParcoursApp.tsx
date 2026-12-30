@@ -46,6 +46,7 @@ type FormState = {
   endLat: string;
   endLon: string;
   avoidNationalRoads: boolean;
+  departureAt: string;
 };
 
 const initialForm: FormState = {
@@ -57,6 +58,7 @@ const initialForm: FormState = {
   endLat: "",
   endLon: "",
   avoidNationalRoads: false,
+  departureAt: "",
 };
 
 type LocationField = "start" | "end";
@@ -218,6 +220,7 @@ export const ParcoursApp = () => {
       start,
       avoid_national_roads: form.avoidNationalRoads,
       ...(end ? { end } : {}),
+      ...(form.departureAt ? { departure_at: new Date(form.departureAt).toISOString() } : {}),
     };
     generateMutation.mutate(payload);
   };
@@ -329,6 +332,19 @@ export const ParcoursApp = () => {
                 <option value="ligne">Ligne</option>
               </select>
             </label>
+            <label className="flex flex-col gap-1 text-sm">
+              Date et heure de départ (optionnel)
+              <input
+                type="datetime-local"
+                value={form.departureAt}
+                onChange={(event) => updateForm("departureAt", event.target.value)}
+                className="rounded-md border px-3 py-2"
+              />
+              <span className="text-xs text-slate-500">
+                Permet d’orienter la boucle : vent de face possible sur la première moitié, dans le
+                dos sur la deuxième.
+              </span>
+            </label>
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
@@ -433,6 +449,9 @@ export const ParcoursApp = () => {
                 {(generateResult.parcours.distance_m / 1000).toFixed(1)} km.
               </p>
               {generateResult.warning ? <p className="text-sm text-amber-800">{generateResult.warning}</p> : null}
+              {generateResult.wind ? (
+                <p className="rounded-md bg-sky-50 p-2 text-sm text-sky-800">{generateResult.wind.summary}</p>
+              ) : null}
               {generateResult.parcours.cycleway_distance_m ? (
                 <p className="rounded-md bg-green-50 p-2 text-sm text-green-800">
                   Piste cyclable sur {(generateResult.parcours.cycleway_distance_m / 1000).toFixed(1)} km.
