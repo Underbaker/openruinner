@@ -158,6 +158,10 @@ export type ParcoursResponse = {
      */
     created_at: string;
     /**
+     * Cycleway Distance M
+     */
+    cycleway_distance_m?: number;
+    /**
      * Distance M
      */
     distance_m: number;
@@ -170,6 +174,10 @@ export type ParcoursResponse = {
      */
     name: string;
     /**
+     * Road Segments
+     */
+    road_segments?: Array<RoadSegment>;
+    /**
      * Shape
      */
     shape: 'boucle' | 'aller_retour' | 'ligne' | 'inconnu';
@@ -177,6 +185,44 @@ export type ParcoursResponse = {
      * Source
      */
     source: string;
+};
+
+/**
+ * RoadSegment
+ */
+export type RoadSegment = {
+    /**
+     * Bicycle Network
+     */
+    bicycle_network?: number | null;
+    /**
+     * Cycle Lane
+     */
+    cycle_lane?: string | null;
+    /**
+     * End Index
+     */
+    end_index: number;
+    /**
+     * Kind
+     */
+    kind: 'cycleway' | 'national' | 'departmental' | 'primary' | 'local' | 'other';
+    /**
+     * Names
+     */
+    names?: Array<string>;
+    /**
+     * Road Class
+     */
+    road_class?: string | null;
+    /**
+     * Start Index
+     */
+    start_index: number;
+    /**
+     * Use
+     */
+    use?: string | null;
 };
 
 /**

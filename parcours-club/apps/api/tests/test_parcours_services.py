@@ -5,11 +5,12 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from api.schemas.parcours import GenerateRequest
+from api.schemas.parcours import GenerateRequest, RoadSegment
 from api.services.duplicates import find_duplicates
-from api.services.geo import decode_polyline, path_distance_m
+from api.services.geo import decode_polyline, encode_polyline, path_distance_m
 from api.services.gpx import coordinates_to_gpx, parse_gpx
-from api.services.routing import generate_route
+from api.services.road_types import classify_road, cycleway_distance_m
+from api.services.routing import _valhalla_locations, generate_route
 from db.models.parcours import Parcours
 
 LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
@@ -128,9 +129,27 @@ def test_generation_uses_public_valhalla_by_default(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if request.url.path == "/route":
+            return httpx.Response(
+                200,
+                json={"trip": {"legs": [{"shape": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"}]}},
+                request=request,
+            )
         return httpx.Response(
             200,
-            json={"trip": {"legs": [{"shape": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"}]}},
+            json={
+                "edges": [
+                    {
+                        "begin_shape_index": 0,
+                        "end_shape_index": 2,
+                        "names": ["Cycle path"],
+                        "road_class": "service_other",
+                        "use": "cycleway",
+                        "cycle_lane": "dedicated",
+                        "bicycle_network": 1,
+                    }
+                ]
+            },
             request=request,
         )
 
@@ -149,8 +168,37 @@ def test_generation_uses_public_valhalla_by_default(
     generated = asyncio.run(generate_route(request))
 
     assert generated.routing_mode == "valhalla"
-    assert len(requests) == 1
+    assert len(requests) == 2
     assert str(requests[0].url) == "https://valhalla1.openstreetmap.de/route"
+    assert str(requests[1].url) == "https://valhalla1.openstreetmap.de/trace_attributes"
+    assert generated.road_segments[0]["kind"] == "cycleway"
     payload = json.loads(requests[0].content)
     assert payload["costing"] == "bicycle"
     assert payload["costing_options"]["bicycle"]["use_roads"] == expected_use_roads
+
+
+def test_polyline_roundtrip_and_loop_waypoints() -> None:
+    points = [(48.4463, 1.4892), (48.45, 1.5), (48.44, 1.48)]
+    decoded = decode_polyline(encode_polyline(points))
+    assert len(decoded) == len(points)
+    for point, expected in zip(decoded, points, strict=True):
+        assert point == pytest.approx(expected)
+
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=points[0])
+    payload = _valhalla_locations(request, [points[0], points[1], points[0]])
+    assert [location.get("type") for location in payload] == [None, "through", None]
+
+
+def test_road_types_and_cycleway_distance() -> None:
+    assert classify_road("secondary", "road", "none", 0, ["N 10"]) == "national"
+    assert classify_road("secondary", "road", "none", 0, ["D 939"]) == "departmental"
+    assert classify_road("service_other", "cycleway", "none", 0, []) == "cycleway"
+
+    coordinates = [(45.0, 6.0), (45.0, 6.001), (45.0, 6.002)]
+    segments = [
+        RoadSegment(start_index=0, end_index=1, kind="cycleway"),
+        RoadSegment(start_index=1, end_index=2, kind="national"),
+    ]
+    assert cycleway_distance_m(coordinates, segments) == pytest.approx(
+        path_distance_m(coordinates[:2])
+    )

@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 
 import { CitySearch } from "@/components/CitySearch";
 import type { CityResult } from "@/components/city-search";
+import { ROAD_TYPE_COLORS, ROAD_TYPE_LABELS, ROAD_TYPE_ORDER } from "./route-types";
 import {
   parcoursDeleteRoute,
   parcoursGenerateRoute,
@@ -432,6 +433,11 @@ export const ParcoursApp = () => {
                 {(generateResult.parcours.distance_m / 1000).toFixed(1)} km.
               </p>
               {generateResult.warning ? <p className="text-sm text-amber-800">{generateResult.warning}</p> : null}
+              {generateResult.parcours.cycleway_distance_m ? (
+                <p className="rounded-md bg-green-50 p-2 text-sm text-green-800">
+                  Piste cyclable sur {(generateResult.parcours.cycleway_distance_m / 1000).toFixed(1)} km.
+                </p>
+              ) : null}
               <DuplicateList duplicates={generateResult.duplicates} />
             </div>
           ) : null}
@@ -457,6 +463,17 @@ export const ParcoursApp = () => {
             />
           </Suspense>
         </ClientOnly>
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+          {ROAD_TYPE_ORDER.map((kind) => (
+            <span key={kind} className="flex items-center gap-1">
+              <span
+                className="inline-block h-2 w-4 rounded-full"
+                style={{ backgroundColor: ROAD_TYPE_COLORS[kind] }}
+              />
+              {ROAD_TYPE_LABELS[kind]}
+            </span>
+          ))}
+        </div>
       </section>
 
       <section>
@@ -473,6 +490,11 @@ export const ParcoursApp = () => {
                   {(route.distance_m / 1000).toFixed(1)} km · {shapeLabels[route.shape]} ·{" "}
                   {route.source === "import" ? "Importé" : "Généré"}
                 </p>
+                {route.cycleway_distance_m ? (
+                  <p className="mt-1 text-xs text-green-700">
+                    Piste cyclable : {(route.cycleway_distance_m / 1000).toFixed(1)} km
+                  </p>
+                ) : null}
               </div>
               <div className="flex flex-wrap gap-2">
                 <button

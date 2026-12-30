@@ -290,6 +290,12 @@
             "title": "Created At",
             "type": "string"
           },
+          "cycleway_distance_m": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Cycleway Distance M",
+            "type": "number"
+          },
           "distance_m": {
             "title": "Distance M",
             "type": "number"
@@ -302,6 +308,13 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "road_segments": {
+            "items": {
+              "$ref": "#/components/schemas/RoadSegment"
+            },
+            "title": "Road Segments",
+            "type": "array"
           },
           "shape": {
             "enum": [
@@ -328,6 +341,90 @@
           "created_at"
         ],
         "title": "ParcoursResponse",
+        "type": "object"
+      },
+      "RoadSegment": {
+        "properties": {
+          "bicycle_network": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bicycle Network"
+          },
+          "cycle_lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Lane"
+          },
+          "end_index": {
+            "minimum": 0.0,
+            "title": "End Index",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "cycleway",
+              "national",
+              "departmental",
+              "primary",
+              "local",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "road_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Road Class"
+          },
+          "start_index": {
+            "minimum": 0.0,
+            "title": "Start Index",
+            "type": "integer"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use"
+          }
+        },
+        "required": [
+          "start_index",
+          "end_index",
+          "kind"
+        ],
+        "title": "RoadSegment",
         "type": "object"
       },
       "ValidationError": {

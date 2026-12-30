@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import type { LatLngBoundsExpression } from "leaflet";
 import {
   CircleMarker,
@@ -12,12 +12,15 @@ import {
 
 import type { ParcoursResponse } from "@/api/generated";
 
+import { ROAD_TYPE_COLORS, roadSegmentLabel } from "./route-types";
+
 import "leaflet/dist/leaflet.css";
 
 const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c", "#0891b2"];
 
 type Coordinate = [number, number];
-type MapRoute = Pick<ParcoursResponse, "id" | "name" | "coordinates">;
+type MapRoute = Pick<ParcoursResponse, "id" | "name" | "coordinates"> &
+  Partial<Pick<ParcoursResponse, "road_segments">>;
 
 type RouteMapProps = {
   routes: MapRoute[];
@@ -76,15 +79,41 @@ export const RouteMap = ({ routes, start, end, focus, onMapClick }: RouteMapProp
     />
     <MapView routes={routes} start={start} end={end} focus={focus} />
     <MapClickHandler onMapClick={onMapClick} />
-    {routes.map((route, index) => (
-      <Polyline
-        key={route.id}
-        positions={route.coordinates}
-        pathOptions={{ color: COLORS[index % COLORS.length], weight: 3 }}
-      >
-        <Tooltip>{route.name}</Tooltip>
-      </Polyline>
-    ))}
+    {routes.map((route, index) => {
+      const segments = route.road_segments ?? [];
+      return (
+        <Fragment key={route.id}>
+          <Polyline
+            positions={route.coordinates}
+            pathOptions={{
+              color: segments.length > 0 ? "#cbd5e1" : COLORS[index % COLORS.length],
+              weight: segments.length > 0 ? 5 : 3,
+              opacity: segments.length > 0 ? 0.45 : 1,
+            }}
+          >
+            <Tooltip>{route.name}</Tooltip>
+          </Polyline>
+          {segments.map((segment, segmentIndex) => {
+            const positions = route.coordinates.slice(
+              segment.start_index,
+              segment.end_index + 1
+            );
+            if (positions.length < 2) {
+              return null;
+            }
+            return (
+              <Polyline
+                key={`${route.id}-${segmentIndex}`}
+                positions={positions}
+                pathOptions={{ color: ROAD_TYPE_COLORS[segment.kind], weight: 4 }}
+              >
+                <Tooltip>{roadSegmentLabel(segment)}</Tooltip>
+              </Polyline>
+            );
+          })}
+        </Fragment>
+      );
+    })}
     {start ? (
       <CircleMarker
         center={start}

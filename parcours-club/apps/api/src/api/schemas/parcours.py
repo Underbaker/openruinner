@@ -9,6 +9,18 @@ Longitude = Annotated[float, Field(ge=-180, le=180)]
 Coordinate = tuple[Latitude, Longitude]
 RouteShape = Literal["boucle", "aller_retour", "ligne"]
 StoredShape = Literal["boucle", "aller_retour", "ligne", "inconnu"]
+RoadSegmentKind = Literal["cycleway", "national", "departmental", "primary", "local", "other"]
+
+
+class RoadSegment(BaseModel):
+    start_index: int = Field(ge=0)
+    end_index: int = Field(ge=0)
+    kind: RoadSegmentKind
+    names: list[str] = Field(default_factory=list)
+    road_class: str | None = None
+    use: str | None = None
+    cycle_lane: str | None = None
+    bicycle_network: int | None = None
 
 
 class ParcoursResponse(BaseModel):
@@ -18,6 +30,8 @@ class ParcoursResponse(BaseModel):
     shape: StoredShape
     distance_m: float
     coordinates: list[Coordinate]
+    road_segments: list[RoadSegment] = Field(default_factory=list)
+    cycleway_distance_m: float = Field(default=0, ge=0)
     created_at: datetime
 
 

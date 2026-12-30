@@ -39,7 +39,15 @@ La valeur `VALHALLA_BASE_URL=demo` active uniquement un mode de test hors ligne 
 
 La case **« Éviter les routes nationales / principales »** demande à Valhalla de privilégier les pistes cyclables et les routes secondaires. Valhalla ne peut pas garantir l’exclusion absolue d’une route comme la N10 si aucun itinéraire alternatif n’existe.
 
+Les segments des tracés Valhalla sont colorés selon leur type : piste cyclable, route nationale, départementale, principale, locale ou autre. La distance en piste cyclable est affichée dans les annonces. Les imports GPX sans métadonnée Valhalla conservent leur couleur d’origine.
+
 Les parcours enregistrés peuvent être téléchargés ou supprimés depuis la liste ; la suppression demande une confirmation.
+
+Après une mise à jour avec une nouvelle migration, applique-la avec :
+
+```bash
+bash tools/uv.sh run --all-packages python -m cli migrations
+```
 
 Ne committe jamais les valeurs secrètes de `.env`.
 

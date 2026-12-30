@@ -12,10 +12,12 @@ from api.schemas.parcours import (
     GenerateResponse,
     ImportResponse,
     ParcoursResponse,
+    RoadSegment,
 )
 from api.services.duplicates import find_duplicates
 from api.services.geo import path_distance_m
 from api.services.gpx import coordinates_to_gpx, parse_gpx
+from api.services.road_types import cycleway_distance_m
 from api.services.routing import generate_route as build_route
 
 router = APIRouter(tags=["parcours"])
@@ -26,24 +28,35 @@ def _coordinates(record: Parcours) -> list[tuple[float, float]]:
 
 
 def _response(record: Parcours) -> ParcoursResponse:
+    coordinates = _coordinates(record)
+    segments = [RoadSegment.model_validate(segment) for segment in record.road_segments or []]
     return ParcoursResponse(
         id=record.id,
         name=record.name,
         source=record.source,
         shape=record.shape,
         distance_m=record.distance_m,
-        coordinates=_coordinates(record),
+        coordinates=coordinates,
+        road_segments=segments,
+        cycleway_distance_m=cycleway_distance_m(coordinates, segments),
         created_at=record.created_at,
     )
 
 
-def _record(name: str, source: str, shape: str, coordinates: list[tuple[float, float]]) -> Parcours:
+def _record(
+    name: str,
+    source: str,
+    shape: str,
+    coordinates: list[tuple[float, float]],
+    road_segments: list[dict] | None = None,
+) -> Parcours:
     return Parcours(
         name=name,
         source=source,
         shape=shape,
         distance_m=path_distance_m(coordinates),
         coordinates=[[lat, lon] for lat, lon in coordinates],
+        road_segments=road_segments or [],
     )
 
 
@@ -76,7 +89,13 @@ async def generate_route(payload: GenerateRequest) -> GenerateResponse:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     existing = await list_parcours()
-    record = _record(payload.name, "generated", payload.shape, generated.coordinates)
+    record = _record(
+        payload.name,
+        "generated",
+        payload.shape,
+        generated.coordinates,
+        generated.road_segments,
+    )
     duplicates = find_duplicates(record, existing)
     saved = await add_parcours(record)
     return GenerateResponse(

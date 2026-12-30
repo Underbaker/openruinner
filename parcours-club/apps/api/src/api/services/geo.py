@@ -83,3 +83,24 @@ def decode_polyline(encoded: str, precision: int = 6) -> list[Coordinate]:
         lon += read_value()
         points.append((lat / factor, lon / factor))
     return points
+
+
+def encode_polyline(points: list[Coordinate], precision: int = 6) -> str:
+    factor = 10**precision
+    previous_lat = 0
+    previous_lon = 0
+    encoded: list[str] = []
+
+    for latitude, longitude in points:
+        lat = round(latitude * factor)
+        lon = round(longitude * factor)
+        for value in (lat - previous_lat, lon - previous_lon):
+            shifted = ~(value << 1) if value < 0 else value << 1
+            while shifted >= 0x20:
+                encoded.append(chr((0x20 | (shifted & 0x1F)) + 63))
+                shifted >>= 5
+            encoded.append(chr(shifted + 63))
+        previous_lat = lat
+        previous_lon = lon
+
+    return "".join(encoded)
