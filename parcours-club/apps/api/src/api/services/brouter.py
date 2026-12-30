@@ -8,6 +8,7 @@ import httpx
 
 from api.schemas.parcours import Coordinate, GenerateRequest
 from api.services.geo import destination, path_distance_m
+from api.services.wind import route_headwind_halves
 
 BROUTER_URL = "https://brouter.de/brouter"
 
@@ -28,11 +29,11 @@ async def _throttle_brouter() -> None:
         _last_brouter_request = time.monotonic()
 
 
-async def brouter_route_leg(
-    client: httpx.AsyncClient, start: Coordinate, end: Coordinate
-) -> list[Coordinate]:
+async def brouter_route_locations(
+    client: httpx.AsyncClient, locations: list[Coordinate]
+) -> tuple[list[Coordinate], dict]:
     params = {
-        "lonlats": f"{start[1]},{start[0]}|{end[1]},{end[0]}",
+        "lonlats": "|".join(f"{lon},{lat}" for lat, lon in locations),
         "profile": "trekking",
         "alternativeidx": "0",
         "format": "geojson",
@@ -46,27 +47,18 @@ async def brouter_route_leg(
             features = payload.get("features", [])
             if not features:
                 raise ValueError("BRouter n’a renvoyé aucun itinéraire.")
-            coordinates = features[0]["geometry"]["coordinates"]
-            return [(float(point[1]), float(point[0])) for point in coordinates]
+            coordinates = [
+                (float(point[1]), float(point[0]))
+                for point in features[0]["geometry"]["coordinates"]
+            ]
+            if len(coordinates) < 2:
+                raise ValueError("BRouter n’a renvoyé un tracé exploitable.")
+            return coordinates, payload
         except (httpx.ConnectError, httpx.ReadTimeout):
             if attempt == 1:
                 raise
             await asyncio.sleep(1)
     raise httpx.ConnectError("BRouter retry failed")
-
-
-async def brouter_route_locations(
-    client: httpx.AsyncClient, locations: list[Coordinate]
-) -> list[Coordinate]:
-    coordinates: list[Coordinate] = []
-    for index in range(len(locations) - 1):
-        leg = await brouter_route_leg(client, locations[index], locations[index + 1])
-        if len(leg) < 2:
-            raise ValueError("BRouter n’a renvoyé un segment exploitable.")
-        if coordinates:
-            leg = leg[1:]
-        coordinates.extend(leg)
-    return coordinates
 
 
 def _loop_radius(expected_m: float, count: int, scale: float) -> float:
@@ -87,16 +79,115 @@ def _loop_waypoints(
     return waypoints
 
 
+def coordinate_repeats(coordinates: list[Coordinate]) -> int:
+    step = max(1, len(coordinates) // 500)
+    samples = coordinates[::step]
+    gap = max(2, min(20, len(samples) // 10))
+    repeats = 0
+    for first in range(len(samples)):
+        lat1, lon1 = samples[first]
+        for second in range(first + gap, len(samples)):
+            lat2, lon2 = samples[second]
+            if abs(lat1 - lat2) < 0.0001 and abs(lon1 - lon2) < 0.0001:
+                repeats += 1
+                break
+    return repeats
+
+
+def _brouter_way_info(way_tags: str) -> tuple[str, list[str], str | None]:
+    tags = dict(item.split("=", 1) for item in way_tags.split() if "=" in item)
+    highway = tags.get("highway", "")
+    name = tags.get("name")
+    bicycle = tags.get("bicycle")
+    if highway in {"trunk", "motorway"}:
+        kind = "national"
+    elif highway == "primary":
+        kind = "primary"
+    elif highway in {"secondary", "tertiary"}:
+        kind = "departmental"
+    elif highway in {"cycleway", "path", "footway", "pedestrian", "bridleway", "steps"}:
+        kind = "cycleway" if highway != "footway" or bicycle in {"yes", "designated"} else "other"
+    elif highway in {"residential", "service", "unclassified", "track", "road", "living_street"}:
+        kind = "local"
+    else:
+        kind = "other"
+    return kind, ([name] if name else []), highway or None
+
+
+def brouter_road_segments(payload: dict, coordinates: list[Coordinate]) -> list[dict]:
+    features = payload.get("features", [])
+    if not features or len(coordinates) < 2:
+        return []
+    properties = features[0].get("properties", {})
+    messages = properties.get("messages", [])
+    if len(messages) < 2:
+        return []
+    header = messages[0]
+    try:
+        distance_index = header.index("Distance")
+        way_tags_index = header.index("WayTags")
+    except ValueError:
+        return []
+    rows = messages[1:]
+    lengths = [
+        path_distance_m([coordinates[index], coordinates[index + 1]])
+        for index in range(len(coordinates) - 1)
+    ]
+    total_geometry = sum(lengths)
+    total_rows = sum(float(row[distance_index]) for row in rows)
+    if total_geometry <= 0 or total_rows <= 0:
+        return []
+    scale = total_rows / total_geometry
+    intervals = []
+    cursor = 0.0
+    for row in rows:
+        length = float(row[distance_index]) / scale
+        intervals.append((cursor, cursor + length, row))
+        cursor += length
+
+    segments: list[dict] = []
+    previous_key = None
+    row_index = 0
+    geometry_cursor = 0.0
+    for index, length in enumerate(lengths):
+        midpoint = geometry_cursor + length / 2
+        while row_index < len(intervals) and midpoint > intervals[row_index][1]:
+            row_index += 1
+        if row_index >= len(intervals):
+            break
+        way_tags = intervals[row_index][2][way_tags_index]
+        kind, names, road_class = _brouter_way_info(way_tags)
+        key = (kind, tuple(names), road_class)
+        if previous_key == key and segments and index <= segments[-1]["end_index"] + 1:
+            segments[-1]["end_index"] = index + 1
+        else:
+            segments.append(
+                {
+                    "start_index": index,
+                    "end_index": index + 1,
+                    "kind": kind,
+                    "names": names,
+                    "road_class": road_class,
+                    "use": None,
+                    "cycle_lane": None,
+                    "bicycle_network": None,
+                }
+            )
+        previous_key = key
+        geometry_cursor += length
+    return segments
+
+
 async def _brouter_loop(
     request: GenerateRequest, rng: random.Random, wind: dict | None
-) -> tuple[list[Coordinate], float]:
+) -> tuple[list[Coordinate], float, list[dict], int]:
     expected_m = request.distance_km * 1000
     base_bearing = wind["direction_deg"] if wind else None
-    best: tuple[bool, int, float, list[Coordinate]] | None = None
+    best: tuple[bool, bool, int, int, float, list[Coordinate], dict] | None = None
     radius_scale = 1.0
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        for _ in range(3):
+        for _ in range(5):
             count = rng.randint(4, 6)
             radius = _loop_radius(expected_m, count, radius_scale)
             center_bearing = (
@@ -107,36 +198,43 @@ async def _brouter_loop(
             waypoints = _loop_waypoints(center, radius, start_angle, count, rng)
             locations = [request.start, *waypoints, request.start]
             try:
-                coordinates = await brouter_route_locations(client, locations)
+                coordinates, payload = await brouter_route_locations(client, locations)
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
                 continue
             distance_m = path_distance_m(coordinates)
             distance_error = abs(distance_m - expected_m) / expected_m
+            repetition = coordinate_repeats(coordinates)
             if wind is None:
                 wind_bucket = 0
             else:
-                from api.services.wind import route_headwind_halves
-
                 _, second_half_headwind = route_headwind_halves(
                     coordinates, wind["speed_kmh"], wind["direction_deg"]
                 )
                 wind_bucket = round(second_half_headwind / 5)
-            candidate = (distance_error > 0.2, wind_bucket, distance_error, coordinates)
-            if best is None or candidate[:3] < best[:3]:
+            candidate = (
+                repetition > 1,
+                distance_error > 0.2,
+                wind_bucket,
+                repetition,
+                distance_error,
+                coordinates,
+                payload,
+            )
+            if best is None or candidate[:5] < best[:5]:
                 best = candidate
-            if distance_error <= 0.2 and wind_bucket <= 0:
+            if repetition <= 1 and distance_error <= 0.2 and wind_bucket <= 0:
                 break
             if distance_error > 0.2:
                 radius_scale *= min(2.0, max(0.5, expected_m / (distance_m or expected_m)))
     if best is None:
         raise ValueError("BRouter n’a pas permis de construire une boucle exploitable.")
-    _, _, distance_error, coordinates = best
-    return coordinates, distance_error
+    _, _, _, repetition, distance_error, coordinates, payload = best
+    return coordinates, distance_error, brouter_road_segments(payload, coordinates), repetition
 
 
 async def generate_brouter_coordinates(
     request: GenerateRequest, rng: random.Random | None = None, wind: dict | None = None
-) -> tuple[list[Coordinate], float]:
+) -> tuple[list[Coordinate], float, list[dict], int]:
     rng = rng or random.Random()
     expected_m = request.distance_km * 1000
     if request.shape == "boucle":
@@ -151,6 +249,6 @@ async def generate_brouter_coordinates(
     )
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        coordinates = await brouter_route_locations(client, locations)
+        coordinates, payload = await brouter_route_locations(client, locations)
     distance_error = abs(path_distance_m(coordinates) - expected_m) / expected_m
-    return coordinates, distance_error
+    return coordinates, distance_error, brouter_road_segments(payload, coordinates), 0

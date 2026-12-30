@@ -531,7 +531,9 @@ async def generate_route(
                 detail="Trajet trop long pour le service Valhalla public (150 km maximum par trajet).",
             ) from exc
         try:
-            coordinates, distance_error = await generate_brouter_coordinates(request, rng, raw_wind)
+            coordinates, distance_error, road_segments, repetition = await generate_brouter_coordinates(
+                request, rng, raw_wind
+            )
         except Exception as brouter_exc:
             raise HTTPException(
                 status_code=502,
@@ -544,11 +546,14 @@ async def generate_route(
                 f"Distance réelle : {distance_m / 1000:.1f} km "
                 f"(demandée : {request.distance_km:.1f} km)."
             )
+        if repetition > 1:
+            repetition_warning = f"Le tracé partage encore {repetition} portions de route."
+            warning = f"{warning} {repetition_warning}" if warning else repetition_warning
         generated = GeneratedRoute(
             coordinates=coordinates,
             routing_mode="brouter",
             warning=warning,
-            road_segments=[],
+            road_segments=road_segments,
         )
 
 

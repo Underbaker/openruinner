@@ -511,7 +511,7 @@ export const ParcoursApp = () => {
               </p>
               {generateResult.routing_mode === "brouter" ? (
                 <p className="text-xs text-slate-500">
-                  Les couleurs par type de route ne sont pas disponibles avec BRouter.
+                  Les types de routes sont estimés avec BRouter.
                 </p>
               ) : null}
               {generateResult.warning ? (

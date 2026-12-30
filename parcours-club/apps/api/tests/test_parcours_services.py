@@ -536,14 +536,11 @@ def test_generation_falls_back_to_brouter(monkeypatch: pytest.MonkeyPatch) -> No
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host != "brouter.de":
             raise httpx.ConnectError("valhalla down", request=request)
-        start, end = request.url.params["lonlats"].split("|")
-        start_lon, start_lat = (float(value) for value in start.split(","))
-        end_lon, end_lat = (float(value) for value in end.split(","))
-        coordinates = [
-            [start_lon, start_lat, 0.0],
-            [(start_lon + end_lon) / 2, (start_lat + end_lat) / 2, 0.0],
-            [end_lon, end_lat, 0.0],
+        points = [
+            tuple(float(value) for value in part.split(","))
+            for part in request.url.params["lonlats"].split("|")
         ]
+        coordinates = [[lon, lat, 0.0] for lon, lat in points]
         return httpx.Response(
             200,
             json={
