@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { CitySearch } from "@/components/CitySearch";
@@ -110,6 +110,12 @@ export const ParcoursApp = () => {
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<LocationField | null>(null);
   const [mapFocus, setMapFocus] = useState<Coordinate | null>(null);
+  const directoryInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    directoryInputRef.current?.setAttribute("webkitdirectory", "");
+    directoryInputRef.current?.setAttribute("directory", "");
+  }, []);
 
   const routesQuery = useQuery({
     queryKey: ["parcours"],
@@ -166,6 +172,12 @@ export const ParcoursApp = () => {
     },
     onError: (cause) => setError(errorMessage(cause)),
   });
+
+  const handleImportFiles = (files: File[]) => {
+    if (files.length > 0) {
+      importMutation.mutate(files);
+    }
+  };
 
   const generateMutation = useMutation({
     mutationFn: (payload: GenerateRequest) =>
@@ -280,13 +292,28 @@ export const ParcoursApp = () => {
             multiple
             className="mt-4 block w-full text-sm"
             onChange={(event) => {
-              const files = Array.from(event.target.files ?? []);
-              if (files.length > 0) {
-                importMutation.mutate(files);
-              }
+              handleImportFiles(Array.from(event.target.files ?? []));
               event.target.value = "";
             }}
           />
+          <label className="mt-3 flex flex-col gap-1 text-sm">
+            Importer un dossier de GPX
+            <input
+              ref={directoryInputRef}
+              type="file"
+              className="mt-1 block w-full text-sm"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []).filter((file) =>
+                  file.name.toLowerCase().endsWith(".gpx")
+                );
+                handleImportFiles(files);
+                event.target.value = "";
+              }}
+            />
+            <span className="text-xs text-slate-500">
+              Sélectionne le dossier contenant les fichiers .gpx exportés d’OpenRunner.
+            </span>
+          </label>
           {importMutation.isPending ? <p className="mt-2 text-sm">Import en cours…</p> : null}
           {importResult ? (
             <div className="mt-4 flex flex-col gap-3">
