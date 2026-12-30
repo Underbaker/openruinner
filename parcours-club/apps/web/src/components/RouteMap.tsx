@@ -23,13 +23,24 @@ type RouteMapProps = {
   routes: MapRoute[];
   start?: Coordinate | null;
   end?: Coordinate | null;
+  focus?: Coordinate | null;
   onMapClick?: (point: Coordinate) => void;
 };
 
-const FitBounds = ({ routes, start, end }: Pick<RouteMapProps, "routes" | "start" | "end">) => {
+const MapView = ({
+  routes,
+  start,
+  end,
+  focus,
+}: Pick<RouteMapProps, "routes" | "start" | "end" | "focus">) => {
   const map = useMap();
 
   useEffect(() => {
+    if (focus) {
+      map.setView(focus, 13);
+      return;
+    }
+
     const points = [
       ...routes.flatMap((route) => route.coordinates),
       ...(start ? [start] : []),
@@ -42,7 +53,7 @@ const FitBounds = ({ routes, start, end }: Pick<RouteMapProps, "routes" | "start
     } else if (points.length > 1) {
       map.fitBounds(points as LatLngBoundsExpression, { padding: [30, 30] });
     }
-  }, [map, routes, start, end]);
+  }, [map, routes, start, end, focus]);
 
   return null;
 };
@@ -57,13 +68,13 @@ const MapClickHandler = ({ onMapClick }: Pick<RouteMapProps, "onMapClick">) => {
   return null;
 };
 
-export const RouteMap = ({ routes, start, end, onMapClick }: RouteMapProps) => (
+export const RouteMap = ({ routes, start, end, focus, onMapClick }: RouteMapProps) => (
   <MapContainer center={[45.8992, 6.1294]} zoom={12} className="h-96 w-full rounded-lg">
     <TileLayer
       attribution="&copy; OpenStreetMap"
       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
     />
-    <FitBounds routes={routes} start={start} end={end} />
+    <MapView routes={routes} start={start} end={end} focus={focus} />
     <MapClickHandler onMapClick={onMapClick} />
     {routes.map((route, index) => (
       <Polyline

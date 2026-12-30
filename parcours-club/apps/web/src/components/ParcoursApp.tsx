@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 
+import { CitySearch } from "@/components/CitySearch";
+import type { CityResult } from "@/components/city-search";
 import {
   parcoursGenerateRoute,
   parcoursImportRoute,
@@ -29,6 +31,10 @@ const shapeLabels: Record<ParcoursResponse["shape"], string> = {
   inconnu: "Inconnu",
 };
 
+const EMPTY_ROUTES: ParcoursResponse[] = [];
+
+type Coordinate = [number, number];
+
 type FormState = {
   name: string;
   distanceKm: string;
@@ -51,7 +57,7 @@ const initialForm: FormState = {
 
 type LocationField = "start" | "end";
 
-const toPoint = (lat: string, lon: string): [number, number] | null => {
+const toPoint = (lat: string, lon: string): Coordinate | null => {
   if (lat === "" || lon === "") {
     return null;
   }
@@ -97,16 +103,23 @@ export const ParcoursApp = () => {
   const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<LocationField | null>(null);
+  const [mapFocus, setMapFocus] = useState<Coordinate | null>(null);
 
   const routesQuery = useQuery({
     queryKey: ["parcours"],
     queryFn: () => unwrap(parcoursListRoutes({ throwOnError: true })),
   });
-  const routes = routesQuery.data ?? [];
-  const startPoint = toPoint(form.startLat, form.startLon);
-  const endPoint = toPoint(form.endLat, form.endLon);
+  const routes = routesQuery.data ?? EMPTY_ROUTES;
+  const startPoint = useMemo(
+    () => toPoint(form.startLat, form.startLon),
+    [form.startLat, form.startLon]
+  );
+  const endPoint = useMemo(
+    () => toPoint(form.endLat, form.endLon),
+    [form.endLat, form.endLon]
+  );
 
-  const handleMapClick = (point: [number, number]) => {
+  const handleMapClick = (point: Coordinate) => {
     if (picker === "start") {
       setForm((current) => ({
         ...current,
@@ -120,6 +133,18 @@ export const ParcoursApp = () => {
         endLon: point[1].toFixed(6),
       }));
     }
+    setMapFocus(point);
+    setPicker(null);
+  };
+
+  const handleCitySelect = (city: CityResult) => {
+    const point = city.point;
+    setForm((current) => ({
+      ...current,
+      startLat: point[0].toFixed(6),
+      startLon: point[1].toFixed(6),
+    }));
+    setMapFocus(point);
     setPicker(null);
   };
 
@@ -130,6 +155,7 @@ export const ParcoursApp = () => {
       setImportResult(data);
       setGenerateResult(null);
       setError(null);
+      setMapFocus(null);
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
     },
     onError: (cause) => setError(errorMessage(cause)),
@@ -142,12 +168,16 @@ export const ParcoursApp = () => {
       setGenerateResult(data);
       setImportResult(null);
       setError(null);
+      setMapFocus(null);
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
     },
     onError: (cause) => setError(errorMessage(cause)),
   });
 
   const updateForm = (field: keyof FormState, value: string) => {
+    if (field === "startLat" || field === "startLon" || field === "endLat" || field === "endLon") {
+      setMapFocus(null);
+    }
     setForm((current) => ({ ...current, [field]: value }));
   };
 
@@ -360,6 +390,7 @@ export const ParcoursApp = () => {
 
       <section>
         <h2 className="mb-3 text-xl font-semibold">Carte des parcours</h2>
+        <CitySearch onSelect={handleCitySelect} />
         {picker ? (
           <p className="mb-2 rounded-md bg-blue-50 p-2 text-sm text-blue-800">
             Clique sur la carte pour choisir {picker === "start" ? "le départ" : "l’arrivée"}.
@@ -371,6 +402,7 @@ export const ParcoursApp = () => {
               routes={routes}
               start={startPoint}
               end={endPoint}
+              focus={mapFocus}
               onMapClick={picker ? handleMapClick : undefined}
             />
           </Suspense>

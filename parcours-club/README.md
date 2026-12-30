@@ -21,6 +21,10 @@ mistral dev --no-open
 
 Ouvre l’URL locale affichée par `mistral dev` dans ton navigateur.
 
+## Recherche de ville
+
+La recherche du lieu de départ utilise Photon/OpenStreetMap, sans clé API. Elle nécessite une connexion Internet.
+
 ## Routage
 
 Sans configuration, l’application utilise un **mode démo** pour tester l’import, la carte, les doublons, la génération et l’export GPX.
