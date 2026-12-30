@@ -144,6 +144,189 @@ def _road_segments(payload: dict, coordinates: list[Coordinate]) -> list[dict]:
     return segments
 
 
+async def _post_valhalla_route(
+    client: httpx.AsyncClient,
+    base_url: str,
+    request: GenerateRequest,
+    locations: list[dict],
+    exclude_locations: list[dict] | None = None,
+) -> dict:
+    payload = {
+        "locations": locations,
+        "costing": "bicycle",
+        "costing_options": {
+            "bicycle": {"use_roads": 0.0 if request.avoid_national_roads else 0.25}
+        },
+        "directions_options": {"units": "kilometers"},
+    }
+    if exclude_locations:
+        payload["exclude_locations"] = exclude_locations
+    response = await client.post(f"{base_url.rstrip('/')}/route", json=payload)
+    response.raise_for_status()
+    return response.json()
+
+
+async def _post_valhalla_trace(
+    client: httpx.AsyncClient, base_url: str, coordinates: list[Coordinate]
+) -> dict:
+    response = await client.post(
+        f"{base_url.rstrip('/')}/trace_attributes",
+        json={
+            "encoded_polyline": encode_polyline(coordinates),
+            "costing": "bicycle",
+            "shape_match": "map_snap",
+            "filters": {
+                "attributes": [
+                    "edge.names",
+                    "edge.road_class",
+                    "edge.use",
+                    "edge.cycle_lane",
+                    "edge.bicycle_network",
+                    "edge.way_id",
+                    "edge.begin_shape_index",
+                    "edge.end_shape_index",
+                ],
+                "action": "include",
+            },
+        },
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _repeated_road_runs(edges: list[dict]) -> int:
+    runs: dict[int, int] = {}
+    previous = None
+    for edge in edges:
+        way_id = edge.get("way_id")
+        if not isinstance(way_id, int):
+            previous = None
+            continue
+        if way_id != previous:
+            runs[way_id] = runs.get(way_id, 0) + 1
+            previous = way_id
+    return sum(count - 1 for count in runs.values() if count > 1)
+
+
+def _exclusion_locations(coordinates: list[Coordinate]) -> list[dict]:
+    sample = coordinates[5:-5:3] if len(coordinates) > 10 else coordinates[1:-1]
+    return [{"lat": point[0], "lon": point[1]} for point in sample]
+
+
+def _repeat_exclusions(
+    payload: dict, coordinates: list[Coordinate], existing: list[dict]
+) -> list[dict]:
+    edges = payload.get("edges", [])
+    positions: dict[int, list[int]] = {}
+    runs: dict[int, int] = {}
+    previous = None
+    for index, edge in enumerate(edges):
+        way_id = edge.get("way_id")
+        if not isinstance(way_id, int):
+            previous = None
+            continue
+        positions.setdefault(way_id, []).append(index)
+        if way_id != previous:
+            runs[way_id] = runs.get(way_id, 0) + 1
+            previous = way_id
+
+    repeated = sorted(
+        ((way_id, indexes) for way_id, indexes in positions.items() if runs.get(way_id, 0) > 1),
+        key=lambda item: len(item[1]),
+        reverse=True,
+    )
+    additions: list[dict] = []
+    seen = {(item["lat"], item["lon"]) for item in existing}
+    for _, indexes in repeated:
+        edge_index = indexes[len(indexes) // 2]
+        if edge_index < 3 or edge_index >= len(edges) - 3:
+            continue
+        edge = edges[edge_index]
+        start = edge.get("begin_shape_index")
+        end = edge.get("end_shape_index")
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        start = max(0, min(start, len(coordinates) - 1))
+        end = max(0, min(end, len(coordinates) - 1))
+        if end <= start:
+            continue
+        point = coordinates[(start + end) // 2]
+        key = (round(point[0], 6), round(point[1], 6))
+        if key in seen:
+            continue
+        seen.add(key)
+        additions.append({"lat": point[0], "lon": point[1]})
+        if len(additions) >= 20:
+            break
+    return existing + additions
+
+
+async def _generate_loop_route(request: GenerateRequest, base_url: str) -> GeneratedRoute:
+    radius = max(100.0, request.distance_km * 1000 / 4)
+    destination_point = destination(request.start, 90, radius)
+    outbound_locations = _valhalla_locations(request, [request.start, destination_point])
+    return_locations = _valhalla_locations(request, [destination_point, request.start])
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        outbound_payload = await _post_valhalla_route(client, base_url, request, outbound_locations)
+        outbound_coordinates = _valhalla_coordinates(outbound_payload)
+        if len(outbound_coordinates) < 2:
+            raise ValueError("Valhalla n’a renvoyé aucun trajet aller exploitable.")
+        exclusions = _exclusion_locations(outbound_coordinates)
+        best: tuple[int, list[Coordinate], list[dict]] | None = None
+
+        for _ in range(2):
+            try:
+                return_payload = await _post_valhalla_route(
+                    client,
+                    base_url,
+                    request,
+                    return_locations,
+                    exclude_locations=exclusions,
+                )
+                return_coordinates = _valhalla_coordinates(return_payload)
+                if len(return_coordinates) < 2:
+                    raise ValueError("Valhalla n’a renvoyé aucun trajet retour exploitable.")
+                coordinates = outbound_coordinates + return_coordinates[1:]
+                trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                if best is not None:
+                    break
+                raise
+
+            segments = _road_segments(trace_payload, coordinates)
+            repetition = _repeated_road_runs(trace_payload.get("edges", []))
+            if best is None or repetition < best[0]:
+                best = (repetition, coordinates, segments)
+            if repetition <= 1:
+                break
+            updated_exclusions = _repeat_exclusions(trace_payload, coordinates, exclusions)
+            if len(updated_exclusions) == len(exclusions):
+                break
+            exclusions = updated_exclusions
+
+    if best is None:
+        raise ValueError("Impossible de construire une boucle exploitable.")
+    repetition, coordinates, segments = best
+    distance_m = path_distance_m(coordinates)
+    expected_m = request.distance_km * 1000
+    warning = None
+    if abs(distance_m - expected_m) / expected_m > 0.2:
+        warning = (
+            f"Distance réelle : {distance_m / 1000:.1f} km "
+            f"(demandée : {request.distance_km:.1f} km)."
+        )
+    if repetition > 1:
+        repetition_warning = f"Le retour partage encore {repetition} portions de route."
+        warning = f"{warning} {repetition_warning}" if warning else repetition_warning
+    return GeneratedRoute(
+        coordinates=coordinates,
+        routing_mode="valhalla",
+        warning=warning,
+        road_segments=segments,
+    )
+
+
 async def generate_route(request: GenerateRequest) -> GeneratedRoute:
     base_url = os.environ.get("VALHALLA_BASE_URL", "").strip() or DEFAULT_VALHALLA_BASE_URL
     if base_url == "demo":
@@ -154,47 +337,22 @@ async def generate_route(request: GenerateRequest) -> GeneratedRoute:
             road_segments=[],
         )
 
-    locations = _locations(request)
+    locations = _locations(request) if request.shape != "boucle" else []
     try:
+        if request.shape == "boucle":
+            return await _generate_loop_route(request, base_url)
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                f"{base_url.rstrip('/')}/route",
-                json={
-                    "locations": _valhalla_locations(request, locations),
-                    "costing": "bicycle",
-                    "costing_options": {
-                        "bicycle": {"use_roads": 0.0 if request.avoid_national_roads else 0.25}
-                    },
-                    "directions_options": {"units": "kilometers"},
-                },
+            payload = await _post_valhalla_route(
+                client,
+                base_url,
+                request,
+                _valhalla_locations(request, locations),
             )
-            response.raise_for_status()
-            payload = response.json()
             coordinates = _valhalla_coordinates(payload)
             road_segments: list[dict] = []
             if len(coordinates) >= 2:
-                attributes_response = await client.post(
-                    f"{base_url.rstrip('/')}/trace_attributes",
-                    json={
-                        "encoded_polyline": encode_polyline(coordinates),
-                        "costing": "bicycle",
-                        "shape_match": "map_snap",
-                        "filters": {
-                            "attributes": [
-                                "edge.names",
-                                "edge.road_class",
-                                "edge.use",
-                                "edge.cycle_lane",
-                                "edge.bicycle_network",
-                                "edge.begin_shape_index",
-                                "edge.end_shape_index",
-                            ],
-                            "action": "include",
-                        },
-                    },
-                )
-                attributes_response.raise_for_status()
-                road_segments = _road_segments(attributes_response.json(), coordinates)
+                trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
+                road_segments = _road_segments(trace_payload, coordinates)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="Valhalla inaccessible ou réponse invalide.") from exc
 

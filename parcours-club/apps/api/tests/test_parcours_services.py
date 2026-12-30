@@ -202,3 +202,51 @@ def test_road_types_and_cycleway_distance() -> None:
     assert cycleway_distance_m(coordinates, segments) == pytest.approx(
         path_distance_m(coordinates[:2])
     )
+
+
+def test_loop_generation_excludes_outbound_roads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    start = (45.0, 6.0)
+    outbound = [start, (45.0, 6.005), (45.0, 6.01)]
+    returning = [outbound[-1], (45.005, 6.005), start]
+    route_calls: list[dict] = []
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/route":
+            payload = json.loads(request.content)
+            route_calls.append(payload)
+            points = outbound if len(route_calls) == 1 else returning
+            return httpx.Response(
+                200,
+                json={"trip": {"legs": [{"shape": encode_polyline(points)}]}},
+                request=request,
+            )
+
+        edges = [
+            {
+                "way_id": way_id,
+                "begin_shape_index": index,
+                "end_shape_index": index + 1,
+                "names": [f"Route {way_id}"],
+                "road_class": "residential",
+                "use": "road",
+                "cycle_lane": "none",
+                "bicycle_network": 0,
+            }
+            for index, way_id in enumerate([1, 2, 3, 1])
+        ]
+        return httpx.Response(200, json={"edges": edges}, request=request)
+
+    def client_factory(timeout: float) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=start)
+    generated = asyncio.run(generate_route(request))
+
+    assert len(route_calls) == 2
+    assert route_calls[1]["exclude_locations"]
+    assert generated.coordinates[0] == generated.coordinates[-1]
+    assert generated.road_segments
+    assert "partage" not in (generated.warning or "")
