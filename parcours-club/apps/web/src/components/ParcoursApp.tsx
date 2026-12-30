@@ -33,6 +33,12 @@ const shapeLabels: Record<ParcoursResponse["shape"], string> = {
   inconnu: "Inconnu",
 };
 
+const routingModeLabels: Record<GenerateResponse["routing_mode"], string> = {
+  valhalla: "Itinéraire calculé avec Valhalla.",
+  brouter: "Itinéraire calculé avec BRouter (service de secours).",
+  demo: "Tracé généré en mode démo.",
+};
+
 const EMPTY_ROUTES: ParcoursResponse[] = [];
 
 const cardClass = "rounded-xl border border-slate-200 bg-white p-5 shadow-sm";
@@ -501,10 +507,13 @@ export const ParcoursApp = () => {
                 {generateResult.parcours.name} est enregistré ({(generateResult.parcours.distance_m / 1000).toFixed(1)} km).
               </p>
               <p className="text-sm text-slate-600">
-                {generateResult.routing_mode === "demo"
-                  ? "Tracé généré en mode démo."
-                  : "Itinéraire calculé avec Valhalla."}
+                {routingModeLabels[generateResult.routing_mode]}
               </p>
+              {generateResult.routing_mode === "brouter" ? (
+                <p className="text-xs text-slate-500">
+                  Les couleurs par type de route ne sont pas disponibles avec BRouter.
+                </p>
+              ) : null}
               {generateResult.warning ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                   {generateResult.warning}

@@ -221,6 +221,7 @@
           "routing_mode": {
             "enum": [
               "valhalla",
+              "brouter",
               "demo"
             ],
             "title": "Routing Mode",

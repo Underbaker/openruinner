@@ -122,7 +122,7 @@ export type GenerateResponse = {
     /**
      * Routing Mode
      */
-    routing_mode: 'valhalla' | 'demo';
+    routing_mode: 'valhalla' | 'brouter' | 'demo';
     /**
      * Warning
      */

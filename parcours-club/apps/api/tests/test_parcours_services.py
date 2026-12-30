@@ -28,6 +28,7 @@ from api.services.wind import headwind_component_kmh, route_headwind_halves, win
 from db.models.parcours import Parcours
 
 os.environ["VALHALLA_MIN_INTERVAL"] = "0"
+os.environ["BROUTER_MIN_INTERVAL"] = "0"
 
 LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
@@ -505,7 +506,7 @@ def test_post_with_retry_retries_connect_error(monkeypatch: pytest.MonkeyPatch) 
     assert calls == 2
 
 
-def test_valhalla_rate_limit_error_is_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_valhalla_and_brouter_failure_is_clear(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
     real_client = httpx.AsyncClient
 
@@ -520,4 +521,51 @@ def test_valhalla_rate_limit_error_is_clear(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(generate_route(request, rng=random.Random(0)))
     assert exc_info.value.status_code == 502
-    assert "429" in str(exc_info.value.detail)
+    assert "Valhalla et BRouter" in str(exc_info.value.detail)
+
+
+def test_generation_falls_back_to_brouter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VALHALLA_BASE_URL", "http://valhalla.test")
+    real_client = httpx.AsyncClient
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "brouter.de":
+            raise httpx.ConnectError("valhalla down", request=request)
+        start, end = request.url.params["lonlats"].split("|")
+        start_lon, start_lat = (float(value) for value in start.split(","))
+        end_lon, end_lat = (float(value) for value in end.split(","))
+        coordinates = [
+            [start_lon, start_lat, 0.0],
+            [(start_lon + end_lon) / 2, (start_lat + end_lat) / 2, 0.0],
+            [end_lon, end_lat, 0.0],
+        ]
+        return httpx.Response(
+            200,
+            json={
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {},
+                        "geometry": {"type": "LineString", "coordinates": coordinates},
+                    }
+                ],
+            },
+            request=request,
+        )
+
+    def client_factory(timeout: object) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=(45.0, 6.0))
+
+    generated = asyncio.run(generate_route(request, rng=random.Random(0)))
+
+    assert generated.routing_mode == "brouter"
+    assert generated.coordinates[0] == generated.coordinates[-1]

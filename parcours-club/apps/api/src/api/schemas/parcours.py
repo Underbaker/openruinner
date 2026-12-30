@@ -75,6 +75,6 @@ class GenerateRequest(BaseModel):
 
 
 class GenerateResponse(ImportResponse):
-    routing_mode: Literal["valhalla", "demo"]
+    routing_mode: Literal["valhalla", "brouter", "demo"]
     warning: str | None = None
     wind: WindInfo | None = None

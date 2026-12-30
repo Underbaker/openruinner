@@ -17,6 +17,7 @@ from api.services.geo import (
     interpolate,
     path_distance_m,
 )
+from api.services.brouter import generate_brouter_coordinates
 from api.services.road_types import classify_road
 from api.services.wind import build_wind_info, request_wind, route_headwind_halves
 
@@ -517,40 +518,39 @@ async def generate_route(
                 road_segments=road_segments,
             )
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        if isinstance(exc, httpx.HTTPStatusError):
-            status = exc.response.status_code
+        max_distance_error = False
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400:
             try:
                 valhalla_error = str(exc.response.json().get("error", ""))
             except ValueError:
                 valhalla_error = ""
-            if status == 400 and "max distance limit" in valhalla_error:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Trajet trop long pour le service Valhalla public (150 km maximum par trajet).",
-                ) from exc
-            if status == 400 and valhalla_error:
-                raise HTTPException(
-                    status_code=422, detail=f"Valhalla a refusé le trajet : {valhalla_error}"
-                ) from exc
-            if valhalla_error:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Valhalla a renvoyé une erreur {status} : {valhalla_error}",
-                ) from exc
+            max_distance_error = "max distance limit" in valhalla_error
+        if max_distance_error:
             raise HTTPException(
-                status_code=502, detail=f"Valhalla a renvoyé une erreur HTTP {status}."
+                status_code=422,
+                detail="Trajet trop long pour le service Valhalla public (150 km maximum par trajet).",
             ) from exc
-        if isinstance(exc, httpx.TimeoutException):
+        try:
+            coordinates, distance_error = await generate_brouter_coordinates(request, rng, raw_wind)
+        except Exception as brouter_exc:
             raise HTTPException(
-                status_code=502, detail="Valhalla ne répond pas à temps (timeout)."
-            ) from exc
-        if isinstance(exc, httpx.ConnectError):
-            raise HTTPException(
-                status_code=502, detail="Impossible de contacter Valhalla (connexion impossible)."
-            ) from exc
-        if isinstance(exc, ValueError):
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        raise HTTPException(status_code=502, detail="Valhalla inaccessible ou réponse invalide.") from exc
+                status_code=502,
+                detail="Valhalla et BRouter sont inaccessibles ou ont refusé la requête.",
+            ) from brouter_exc
+        distance_m = path_distance_m(coordinates)
+        warning = None
+        if distance_error > 0.2:
+            warning = (
+                f"Distance réelle : {distance_m / 1000:.1f} km "
+                f"(demandée : {request.distance_km:.1f} km)."
+            )
+        generated = GeneratedRoute(
+            coordinates=coordinates,
+            routing_mode="brouter",
+            warning=warning,
+            road_segments=[],
+        )
+
 
     if raw_wind is not None:
         generated.wind = build_wind_info(generated.coordinates, raw_wind)
