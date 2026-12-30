@@ -1,6 +1,6 @@
 import os
 from dataclasses import dataclass
-from math import pi
+from math import ceil, pi
 
 import httpx
 from fastapi import HTTPException
@@ -17,6 +17,9 @@ from api.services.geo import (
 from api.services.road_types import classify_road
 
 DEFAULT_VALHALLA_BASE_URL = "https://valhalla1.openstreetmap.de"
+MAX_AVOID_LOCATIONS = 50
+MAX_OUTBOUND_EXCLUSIONS = 30
+MAX_REPEAT_EXCLUSIONS = 20
 
 
 @dataclass
@@ -209,8 +212,11 @@ def _repeated_road_runs(edges: list[dict]) -> int:
 
 
 def _exclusion_locations(coordinates: list[Coordinate]) -> list[dict]:
-    sample = coordinates[5:-5:3] if len(coordinates) > 10 else coordinates[1:-1]
-    return [{"lat": point[0], "lon": point[1]} for point in sample]
+    inner = coordinates[1:-1]
+    if not inner:
+        return []
+    step = max(1, ceil(len(inner) / MAX_OUTBOUND_EXCLUSIONS))
+    return [{"lat": point[0], "lon": point[1]} for point in inner[::step]]
 
 
 def _repeat_exclusions(
@@ -235,6 +241,9 @@ def _repeat_exclusions(
         key=lambda item: len(item[1]),
         reverse=True,
     )
+    limit = min(MAX_REPEAT_EXCLUSIONS, MAX_AVOID_LOCATIONS - len(existing))
+    if limit <= 0:
+        return existing
     additions: list[dict] = []
     seen = {(item["lat"], item["lon"]) for item in existing}
     for _, indexes in repeated:
@@ -256,7 +265,7 @@ def _repeat_exclusions(
             continue
         seen.add(key)
         additions.append({"lat": point[0], "lon": point[1]})
-        if len(additions) >= 20:
+        if len(additions) >= limit:
             break
     return existing + additions
 

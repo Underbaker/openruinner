@@ -10,7 +10,14 @@ from api.services.duplicates import find_duplicates
 from api.services.geo import decode_polyline, encode_polyline, path_distance_m
 from api.services.gpx import coordinates_to_gpx, parse_gpx
 from api.services.road_types import classify_road, cycleway_distance_m
-from api.services.routing import _valhalla_locations, generate_route
+from api.services.routing import (
+    MAX_AVOID_LOCATIONS,
+    MAX_OUTBOUND_EXCLUSIONS,
+    _exclusion_locations,
+    _repeat_exclusions,
+    _valhalla_locations,
+    generate_route,
+)
 from db.models.parcours import Parcours
 
 LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
@@ -250,3 +257,25 @@ def test_loop_generation_excludes_outbound_roads(monkeypatch: pytest.MonkeyPatch
     assert generated.coordinates[0] == generated.coordinates[-1]
     assert generated.road_segments
     assert "partage" not in (generated.warning or "")
+
+
+def test_exclusion_locations_respect_valhalla_avoid_limit() -> None:
+    coordinates = [(45.0 + index * 0.001, 6.0) for index in range(500)]
+    exclusions = _exclusion_locations(coordinates)
+    assert 0 < len(exclusions) <= MAX_OUTBOUND_EXCLUSIONS
+    assert _exclusion_locations([coordinates[0]]) == []
+
+
+def test_repeat_exclusions_never_exceed_valhalla_avoid_limit() -> None:
+    coordinates = [(45.0 + index * 0.0001, 6.0) for index in range(200)]
+    way_ids = [1] * 50 + [2] * 50 + [1] * 50 + [2] * 49
+    edges = [
+        {"way_id": way_id, "begin_shape_index": index, "end_shape_index": index + 1}
+        for index, way_id in enumerate(way_ids)
+    ]
+    existing = [{"lat": 40.0 + index * 0.001, "lon": 5.0} for index in range(49)]
+    payload = {"edges": edges}
+
+    updated = _repeat_exclusions(payload, coordinates, existing)
+    assert len(updated) == MAX_AVOID_LOCATIONS
+    assert _repeat_exclusions(payload, coordinates, updated) == updated
