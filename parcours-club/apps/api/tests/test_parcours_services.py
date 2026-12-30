@@ -15,6 +15,7 @@ from api.services.routing import (
     MAX_OUTBOUND_EXCLUSIONS,
     _exclusion_locations,
     _repeat_exclusions,
+    _route_return,
     _valhalla_locations,
     generate_route,
 )
@@ -223,7 +224,8 @@ def test_loop_generation_excludes_outbound_roads(monkeypatch: pytest.MonkeyPatch
         if request.url.path == "/route":
             payload = json.loads(request.content)
             route_calls.append(payload)
-            points = outbound if len(route_calls) == 1 else returning
+            first = payload["locations"][0]
+            points = outbound if (first["lat"], first["lon"]) == start else returning
             return httpx.Response(
                 200,
                 json={"trip": {"legs": [{"shape": encode_polyline(points)}]}},
@@ -252,7 +254,7 @@ def test_loop_generation_excludes_outbound_roads(monkeypatch: pytest.MonkeyPatch
     request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=start)
     generated = asyncio.run(generate_route(request))
 
-    assert len(route_calls) == 2
+    assert len(route_calls) >= 2
     assert route_calls[1]["exclude_locations"]
     assert generated.coordinates[0] == generated.coordinates[-1]
     assert generated.road_segments
@@ -279,3 +281,27 @@ def test_repeat_exclusions_never_exceed_valhalla_avoid_limit() -> None:
     updated = _repeat_exclusions(payload, coordinates, existing)
     assert len(updated) == MAX_AVOID_LOCATIONS
     assert _repeat_exclusions(payload, coordinates, updated) == updated
+
+
+def test_route_return_retries_with_fewer_exclusions() -> None:
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        calls.append(payload)
+        if len(payload.get("exclude_locations", [])) > 10:
+            return httpx.Response(400, json={"error": "too many avoid locations"}, request=request)
+        return httpx.Response(200, json={"trip": {"legs": []}}, request=request)
+
+    async def run() -> dict:
+        request = GenerateRequest(name="Boucle", distance_km=60, shape="boucle", start=(45.0, 6.0))
+        exclusions = [{"lat": 45.0 + index * 0.001, "lon": 6.0} for index in range(20)]
+        locations = [{"lat": 45.0, "lon": 6.0}, {"lat": 45.1, "lon": 6.1}]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _route_return(client, "https://valhalla.test", request, locations, exclusions)
+
+    result = asyncio.run(run())
+    assert result["trip"]["legs"] == []
+    assert len(calls) == 2
+    assert len(calls[0]["exclude_locations"]) == 20
+    assert len(calls[1]["exclude_locations"]) == 10

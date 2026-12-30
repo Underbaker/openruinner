@@ -270,57 +270,91 @@ def _repeat_exclusions(
     return existing + additions
 
 
+async def _route_return(
+    client: httpx.AsyncClient,
+    base_url: str,
+    request: GenerateRequest,
+    return_locations: list[dict],
+    exclusions: list[dict],
+) -> dict:
+    try:
+        return await _post_valhalla_route(
+            client, base_url, request, return_locations, exclude_locations=exclusions
+        )
+    except httpx.HTTPStatusError:
+        if not exclusions:
+            raise
+        return await _post_valhalla_route(
+            client, base_url, request, return_locations, exclude_locations=exclusions[:10]
+        )
+
+
 async def _generate_loop_route(request: GenerateRequest, base_url: str) -> GeneratedRoute:
-    radius = max(100.0, request.distance_km * 1000 / 4)
-    destination_point = destination(request.start, 90, radius)
-    outbound_locations = _valhalla_locations(request, [request.start, destination_point])
-    return_locations = _valhalla_locations(request, [destination_point, request.start])
+    expected_m = request.distance_km * 1000
+    radius = max(100.0, expected_m / (4.0 if expected_m < 20_000 else 2.5))
+    best: tuple[bool, int, float, list[Coordinate], list[dict]] | None = None
 
-    async with httpx.AsyncClient(timeout=30) as client:
-        outbound_payload = await _post_valhalla_route(client, base_url, request, outbound_locations)
-        outbound_coordinates = _valhalla_coordinates(outbound_payload)
-        if len(outbound_coordinates) < 2:
-            raise ValueError("Valhalla n’a renvoyé aucun trajet aller exploitable.")
-        exclusions = _exclusion_locations(outbound_coordinates)
-        best: tuple[int, list[Coordinate], list[dict]] | None = None
+    timeout = httpx.Timeout(120.0, connect=10.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(4):
+            destination_point = destination(request.start, 90 + attempt * 90, radius)
+            outbound_locations = _valhalla_locations(request, [request.start, destination_point])
+            return_locations = _valhalla_locations(request, [destination_point, request.start])
+            outbound_payload = await _post_valhalla_route(
+                client, base_url, request, outbound_locations
+            )
+            outbound_coordinates = _valhalla_coordinates(outbound_payload)
+            if len(outbound_coordinates) < 2:
+                raise ValueError("Valhalla n’a renvoyé aucun trajet aller exploitable.")
+            exclusions = _exclusion_locations(outbound_coordinates)
 
-        for _ in range(2):
-            try:
-                return_payload = await _post_valhalla_route(
-                    client,
-                    base_url,
-                    request,
-                    return_locations,
-                    exclude_locations=exclusions,
+            for _ in range(2):
+                try:
+                    return_payload = await _route_return(
+                        client, base_url, request, return_locations, exclusions
+                    )
+                    return_coordinates = _valhalla_coordinates(return_payload)
+                    if len(return_coordinates) < 2:
+                        raise ValueError("Valhalla n’a renvoyé aucun trajet retour exploitable.")
+                    coordinates = outbound_coordinates + return_coordinates[1:]
+                    trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
+                except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                    if best is not None:
+                        break
+                    raise
+
+                segments = _road_segments(trace_payload, coordinates)
+                repetition = _repeated_road_runs(trace_payload.get("edges", []))
+                distance_m = path_distance_m(coordinates)
+                distance_error = abs(distance_m - expected_m) / expected_m
+                candidate = (
+                    distance_error > 0.2,
+                    repetition,
+                    distance_error,
+                    coordinates,
+                    segments,
                 )
-                return_coordinates = _valhalla_coordinates(return_payload)
-                if len(return_coordinates) < 2:
-                    raise ValueError("Valhalla n’a renvoyé aucun trajet retour exploitable.")
-                coordinates = outbound_coordinates + return_coordinates[1:]
-                trace_payload = await _post_valhalla_trace(client, base_url, coordinates)
-            except (httpx.HTTPError, KeyError, TypeError, ValueError):
-                if best is not None:
+                if best is None or candidate[:3] < best[:3]:
+                    best = candidate
+                if distance_error > 0.2 or repetition <= 1:
                     break
-                raise
+                updated_exclusions = _repeat_exclusions(trace_payload, coordinates, exclusions)
+                if len(updated_exclusions) == len(exclusions):
+                    break
+                exclusions = updated_exclusions
 
-            segments = _road_segments(trace_payload, coordinates)
-            repetition = _repeated_road_runs(trace_payload.get("edges", []))
-            if best is None or repetition < best[0]:
-                best = (repetition, coordinates, segments)
-            if repetition <= 1:
+            if best is not None and not best[0] and best[1] <= 1:
                 break
-            updated_exclusions = _repeat_exclusions(trace_payload, coordinates, exclusions)
-            if len(updated_exclusions) == len(exclusions):
-                break
-            exclusions = updated_exclusions
+            if best is not None and best[2] > 0.2:
+                best_distance = path_distance_m(best[3]) or expected_m
+                radius *= min(2.0, max(0.5, expected_m / best_distance))
 
     if best is None:
         raise ValueError("Impossible de construire une boucle exploitable.")
-    repetition, coordinates, segments = best
+    _, repetition, distance_error, coordinates, segments = best
     distance_m = path_distance_m(coordinates)
-    expected_m = request.distance_km * 1000
     warning = None
-    if abs(distance_m - expected_m) / expected_m > 0.2:
+    if distance_error > 0.2:
         warning = (
             f"Distance réelle : {distance_m / 1000:.1f} km "
             f"(demandée : {request.distance_km:.1f} km)."
