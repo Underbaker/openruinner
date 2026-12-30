@@ -1,0 +1,49 @@
+# Parcours club vélo
+
+Application locale pour importer des parcours OpenRunner au format GPX, détecter les doublons, générer des tracés cyclables et exporter des fichiers GPX.
+
+## Développement local gratuit
+
+Prérequis sur ta machine :
+
+- Git
+- Docker Desktop pour Postgres
+- Le CLI Mistral, avec la documentation d’installation : https://docs.mistral.ai/studio/mistral-cli#install
+
+Puis :
+
+```bash
+git clone https://github.com/Underbaker/openruinner.git
+cd openruinner/parcours-club
+bun run install-all
+mistral dev --no-open
+```
+
+Ouvre l’URL locale affichée par `mistral dev` dans ton navigateur.
+
+## Routage
+
+Sans configuration, l’application utilise un **mode démo** pour tester l’import, la carte, les doublons, la génération et l’export GPX.
+
+Pour de vrais itinéraires open-source, installe Valhalla avec le profil `bicycle`, puis renseigne dans `.env` :
+
+```bash
+VALHALLA_BASE_URL=http://localhost:8002
+```
+
+Ne committe jamais les valeurs secrètes de `.env`.
+
+## Tests
+
+```bash
+bun run check
+bash tools/uv.sh run --all-packages pytest apps/api/tests/test_parcours_services.py apps/api/tests/test_parcours_routes.py packages/py/db/tests/test_migration_set.py -q
+```
+
+## OpenRunner
+
+La version actuelle utilise l’import et l’export GPX manuels. Une synchronisation automatique avec le compte OpenRunner sera possible uniquement si OpenRunner fournit une API officielle autorisée ; le plan payant Mistral seul ne suffit pas à créer cet accès.
+
+## Mise en ligne
+
+Le déploiement Mistral Apps managé nécessite pay-as-you-go ou Enterprise, ainsi que l’installation de la Mistral GitHub App sur le dépôt. Il n’est pas effectué pendant la phase de développement gratuit.

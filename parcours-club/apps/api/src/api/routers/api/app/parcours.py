@@ -1,0 +1,101 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import Response
+
+from db.accessors.parcours import add_parcours, get_parcours, list_parcours
+from db.models.parcours import Parcours
+
+from api.schemas.parcours import (
+    GenerateRequest,
+    GenerateResponse,
+    ImportResponse,
+    ParcoursResponse,
+)
+from api.services.duplicates import find_duplicates
+from api.services.geo import path_distance_m
+from api.services.gpx import coordinates_to_gpx, parse_gpx
+from api.services.routing import generate_route as build_route
+
+router = APIRouter(tags=["parcours"])
+
+
+def _coordinates(record: Parcours) -> list[tuple[float, float]]:
+    return [(float(point[0]), float(point[1])) for point in record.coordinates]
+
+
+def _response(record: Parcours) -> ParcoursResponse:
+    return ParcoursResponse(
+        id=record.id,
+        name=record.name,
+        source=record.source,
+        shape=record.shape,
+        distance_m=record.distance_m,
+        coordinates=_coordinates(record),
+        created_at=record.created_at,
+    )
+
+
+def _record(name: str, source: str, shape: str, coordinates: list[tuple[float, float]]) -> Parcours:
+    return Parcours(
+        name=name,
+        source=source,
+        shape=shape,
+        distance_m=path_distance_m(coordinates),
+        coordinates=[[lat, lon] for lat, lon in coordinates],
+    )
+
+
+@router.get("", response_model=list[ParcoursResponse])
+async def list_routes() -> list[ParcoursResponse]:
+    return [_response(record) for record in await list_parcours()]
+
+
+@router.post("/import", response_model=ImportResponse)
+async def import_route(file: Annotated[UploadFile, File()]) -> ImportResponse:
+    content = await file.read()
+    try:
+        parsed = parse_gpx(content, file.filename or "parcours.gpx")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing = await list_parcours()
+    record = _record(parsed.name, "import", parsed.shape, parsed.coordinates)
+    record.distance_m = parsed.distance_m
+    duplicates = find_duplicates(record, existing)
+    saved = await add_parcours(record)
+    return ImportResponse(parcours=_response(saved), duplicates=duplicates)
+
+
+@router.post("/generate", response_model=GenerateResponse)
+async def generate_route(payload: GenerateRequest) -> GenerateResponse:
+    try:
+        generated = await build_route(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    existing = await list_parcours()
+    record = _record(payload.name, "generated", payload.shape, generated.coordinates)
+    duplicates = find_duplicates(record, existing)
+    saved = await add_parcours(record)
+    return GenerateResponse(
+        parcours=_response(saved),
+        duplicates=duplicates,
+        routing_mode=generated.routing_mode,
+        warning=generated.warning,
+    )
+
+
+@router.get("/{parcours_id}/gpx")
+async def export_route(parcours_id: UUID) -> Response:
+    record = await get_parcours(parcours_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Parcours introuvable")
+    filename = "".join(character if character.isalnum() else "-" for character in record.name.lower()).strip("-")
+    filename = filename or "parcours"
+    return Response(
+        content=coordinates_to_gpx(record.name, _coordinates(record)),
+        media_type="application/gpx+xml",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.gpx"'},
+    )

@@ -1,0 +1,346 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClientOnly } from "@tanstack/react-router";
+import { lazy, Suspense, useState } from "react";
+import type { FormEvent } from "react";
+
+import {
+  parcoursGenerateRoute,
+  parcoursImportRoute,
+  parcoursListRoutes,
+} from "@/api/generated";
+import type {
+  DuplicateWarning,
+  GenerateRequest,
+  GenerateResponse,
+  ImportResponse,
+  ParcoursResponse,
+} from "@/api/generated";
+import { unwrap } from "@/api/unwrap";
+import { env } from "@/env";
+
+const RouteMap = lazy(() =>
+  import("@/components/RouteMap").then((module) => ({ default: module.RouteMap }))
+);
+
+const shapeLabels: Record<ParcoursResponse["shape"], string> = {
+  boucle: "Boucle",
+  aller_retour: "Aller-retour",
+  ligne: "Ligne",
+  inconnu: "Inconnu",
+};
+
+type FormState = {
+  name: string;
+  distanceKm: string;
+  shape: GenerateRequest["shape"];
+  startLat: string;
+  startLon: string;
+  endLat: string;
+  endLon: string;
+};
+
+const initialForm: FormState = {
+  name: "",
+  distanceKm: "10",
+  shape: "boucle",
+  startLat: "",
+  startLon: "",
+  endLat: "",
+  endLon: "",
+};
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : "Une erreur est survenue.";
+
+const DuplicateList = ({ duplicates }: { duplicates: DuplicateWarning[] }) => {
+  if (duplicates.length === 0) {
+    return null;
+  }
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <p className="font-medium">Attention, des parcours existants sont proches :</p>
+      <ul className="mt-1 list-disc pl-5">
+        {duplicates.map((duplicate) => (
+          <li key={duplicate.id}>
+            {duplicate.level === "exact" ? "Doublon exact" : "Tracé proche"} : {duplicate.name}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+const MapFallback = () => (
+  <div className="flex h-96 w-full items-center justify-center rounded-lg bg-slate-100 text-sm text-slate-600">
+    Carte disponible après chargement…
+  </div>
+);
+
+export const ParcoursApp = () => {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<FormState>(initialForm);
+  const [importResult, setImportResult] = useState<ImportResponse | null>(null);
+  const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const routesQuery = useQuery({
+    queryKey: ["parcours"],
+    queryFn: () => unwrap(parcoursListRoutes({ throwOnError: true })),
+  });
+  const routes = routesQuery.data ?? [];
+
+  const importMutation = useMutation({
+    mutationFn: (file: File) =>
+      unwrap(parcoursImportRoute({ body: { file }, throwOnError: true })),
+    onSuccess: (data) => {
+      setImportResult(data);
+      setGenerateResult(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["parcours"] });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: (payload: GenerateRequest) =>
+      unwrap(parcoursGenerateRoute({ body: payload, throwOnError: true })),
+    onSuccess: (data) => {
+      setGenerateResult(data);
+      setImportResult(null);
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["parcours"] });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const updateForm = (field: keyof FormState, value: string) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const submitGenerate = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const start: [number, number] = [Number(form.startLat), Number(form.startLon)];
+    const end: [number, number] | null =
+      form.shape === "boucle" ? null : [Number(form.endLat), Number(form.endLon)];
+    const payload: GenerateRequest = {
+      name: form.name,
+      distance_km: Number(form.distanceKm),
+      shape: form.shape,
+      start,
+      ...(end ? { end } : {}),
+    };
+    generateMutation.mutate(payload);
+  };
+
+  const downloadGpx = async (route: ParcoursResponse) => {
+    setError(null);
+    try {
+      const baseUrl = env.VITE_API_URL.replace(/\/+$/u, "");
+      const response = await fetch(`${baseUrl}/api/parcours/${route.id}/gpx`);
+      if (!response.ok) {
+        throw new Error(`Téléchargement impossible (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${route.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "parcours"}.gpx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
+
+  return (
+    <main className="mx-auto flex max-w-6xl flex-col gap-6 p-6">
+      <header>
+        <h1 className="text-3xl font-semibold">Parcours club vélo</h1>
+        <p className="mt-1 text-slate-600">
+          Importez vos GPX OpenRunner, évitez les doublons et générez de nouveaux tracés.
+        </p>
+      </header>
+
+      {error ? (
+        <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-red-800">
+          {error}
+        </p>
+      ) : null}
+
+      <section className="grid gap-6 lg:grid-cols-2">
+        <div className="rounded-lg border p-4">
+          <h2 className="text-xl font-semibold">Importer un parcours</h2>
+          <p className="mt-1 text-sm text-slate-600">Sélectionnez un fichier GPX exporté depuis OpenRunner.</p>
+          <input
+            type="file"
+            accept=".gpx,application/gpx+xml"
+            className="mt-4 block w-full text-sm"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) {
+                importMutation.mutate(file);
+              }
+              event.target.value = "";
+            }}
+          />
+          {importMutation.isPending ? <p className="mt-2 text-sm">Import en cours…</p> : null}
+          {importResult ? (
+            <div className="mt-4 flex flex-col gap-3">
+              <p className="text-sm">
+                {importResult.parcours.name} importé ({(importResult.parcours.distance_m / 1000).toFixed(1)} km).
+              </p>
+              <DuplicateList duplicates={importResult.duplicates} />
+            </div>
+          ) : null}
+        </div>
+
+        <div className="rounded-lg border p-4">
+          <h2 className="text-xl font-semibold">Générer un parcours</h2>
+          <form className="mt-4 flex flex-col gap-3" onSubmit={submitGenerate}>
+            <label className="flex flex-col gap-1 text-sm">
+              Nom
+              <input
+                required
+                value={form.name}
+                onChange={(event) => updateForm("name", event.target.value)}
+                className="rounded-md border px-3 py-2"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              Distance (km)
+              <input
+                required
+                type="number"
+                min="0.1"
+                max="1000"
+                step="0.1"
+                value={form.distanceKm}
+                onChange={(event) => updateForm("distanceKm", event.target.value)}
+                className="rounded-md border px-3 py-2"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              Forme
+              <select
+                value={form.shape}
+                onChange={(event) => updateForm("shape", event.target.value)}
+                className="rounded-md border px-3 py-2"
+              >
+                <option value="boucle">Boucle</option>
+                <option value="aller_retour">Aller-retour</option>
+                <option value="ligne">Ligne</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                Départ latitude
+                <input
+                  required
+                  type="number"
+                  step="any"
+                  value={form.startLat}
+                  onChange={(event) => updateForm("startLat", event.target.value)}
+                  className="rounded-md border px-3 py-2"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                Départ longitude
+                <input
+                  required
+                  type="number"
+                  step="any"
+                  value={form.startLon}
+                  onChange={(event) => updateForm("startLon", event.target.value)}
+                  className="rounded-md border px-3 py-2"
+                />
+              </label>
+            </div>
+            {form.shape !== "boucle" ? (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1 text-sm">
+                  Arrivée latitude
+                  <input
+                    required
+                    type="number"
+                    step="any"
+                    value={form.endLat}
+                    onChange={(event) => updateForm("endLat", event.target.value)}
+                    className="rounded-md border px-3 py-2"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Arrivée longitude
+                  <input
+                    required
+                    type="number"
+                    step="any"
+                    value={form.endLon}
+                    onChange={(event) => updateForm("endLon", event.target.value)}
+                    className="rounded-md border px-3 py-2"
+                  />
+                </label>
+              </div>
+            ) : null}
+            <button
+              type="submit"
+              disabled={generateMutation.isPending}
+              className="mt-2 rounded-md bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+            >
+              {generateMutation.isPending ? "Génération…" : "Générer le tracé"}
+            </button>
+          </form>
+          {generateResult ? (
+            <div className="mt-4 flex flex-col gap-3">
+              <p className="text-sm">
+                {generateResult.routing_mode === "demo"
+                  ? "Tracé généré en mode démo."
+                  : "Itinéraire calculé avec Valhalla."}{" "}
+                {(generateResult.parcours.distance_m / 1000).toFixed(1)} km.
+              </p>
+              {generateResult.warning ? <p className="text-sm text-amber-800">{generateResult.warning}</p> : null}
+              <DuplicateList duplicates={generateResult.duplicates} />
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="mb-3 text-xl font-semibold">Carte des parcours</h2>
+        <ClientOnly fallback={<MapFallback />}>
+          <Suspense fallback={<MapFallback />}>
+            <RouteMap routes={routes} />
+          </Suspense>
+        </ClientOnly>
+      </section>
+
+      <section>
+        <h2 className="mb-3 text-xl font-semibold">Parcours enregistrés</h2>
+        {routesQuery.isLoading ? <p>Chargement…</p> : null}
+        {routesQuery.isError ? <p role="alert">{errorMessage(routesQuery.error)}</p> : null}
+        {!routesQuery.isLoading && routes.length === 0 ? <p>Aucun parcours enregistré pour le moment.</p> : null}
+        <ul className="flex flex-col gap-2">
+          {routes.map((route) => (
+            <li key={route.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+              <div>
+                <p className="font-medium">{route.name}</p>
+                <p className="text-sm text-slate-600">
+                  {(route.distance_m / 1000).toFixed(1)} km · {shapeLabels[route.shape]} ·{" "}
+                  {route.source === "import" ? "Importé" : "Généré"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="rounded-md border px-3 py-1 text-sm"
+                onClick={() => void downloadGpx(route)}
+              >
+                Télécharger GPX
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
+};

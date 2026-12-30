@@ -1,0 +1,116 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+
+from api.schemas.parcours import GenerateRequest
+from api.services.duplicates import find_duplicates
+from api.services.geo import decode_polyline, path_distance_m
+from api.services.gpx import coordinates_to_gpx, parse_gpx
+from api.services.routing import generate_route
+from db.models.parcours import Parcours
+
+LOOP_GPX = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk><name>Boucle test</name><trkseg>
+    <trkpt lat="45.0000" lon="6.0000" />
+    <trkpt lat="45.0000" lon="6.0100" />
+    <trkpt lat="45.0100" lon="6.0100" />
+    <trkpt lat="45.0100" lon="6.0000" />
+    <trkpt lat="45.0000" lon="6.0000" />
+  </trkseg></trk>
+</gpx>
+"""
+
+OUT_AND_BACK_GPX = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Aller-retour</name><trkseg>
+<trkpt lat="45.0" lon="6.0" /><trkpt lat="45.0" lon="6.01" /><trkpt lat="45.0" lon="6.0" />
+</trkseg></trk></gpx>"""
+
+LINE_GPX = """<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Ligne</name><trkseg>
+<trkpt lat="45.0" lon="6.0" /><trkpt lat="45.0" lon="6.01" />
+</trkseg></trk></gpx>"""
+
+
+def _record(name: str, coordinates: list[list[float]], distance_m: float) -> Parcours:
+    return Parcours(
+        id=uuid4(),
+        name=name,
+        source="test",
+        shape="inconnu",
+        distance_m=distance_m,
+        coordinates=coordinates,
+    )
+
+
+def test_parse_loop_gpx() -> None:
+    parsed = parse_gpx(LOOP_GPX.encode(), "boucle.gpx")
+    assert parsed.name == "Boucle test"
+    assert parsed.shape == "boucle"
+    assert parsed.distance_m > 3000
+    assert parsed.coordinates[0] == parsed.coordinates[-1]
+
+
+def test_parse_out_and_back_and_line_shapes() -> None:
+    assert parse_gpx(OUT_AND_BACK_GPX.encode(), "aller.gpx").shape == "aller_retour"
+    assert parse_gpx(LINE_GPX.encode(), "ligne.gpx").shape == "ligne"
+
+
+def test_parse_invalid_gpx() -> None:
+    with pytest.raises(ValueError, match="invalide"):
+        parse_gpx(b"not xml", "bad.gpx")
+    with pytest.raises(ValueError, match="trace exploitable"):
+        parse_gpx(b"<gpx xmlns='http://www.topografix.com/GPX/1/1' />", "empty.gpx")
+
+
+def test_gpx_export_contains_track_points() -> None:
+    parsed = parse_gpx(LOOP_GPX.encode(), "boucle.gpx")
+    exported = coordinates_to_gpx(parsed.name, parsed.coordinates)
+    assert "Boucle test" in exported
+    assert exported.count("<trkpt") == len(parsed.coordinates)
+
+
+def test_decode_standard_polyline() -> None:
+    points = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@", precision=5)
+    expected = [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
+    assert len(points) == len(expected)
+    for point, expected_point in zip(points, expected, strict=True):
+        assert point == pytest.approx(expected_point)
+
+
+def test_duplicate_detection_exact_close_and_distinct() -> None:
+    coordinates = [[45.0, 6.0], [45.0, 6.01], [45.01, 6.01], [45.0, 6.0]]
+    existing = _record("Existant", coordinates, 3000)
+    candidate = _record("Candide", coordinates, 3000)
+    assert find_duplicates(candidate, [existing])[0].level == "exact"
+
+    close = _record("Proche", [[45.001, 6.001], [45.001, 6.011], [45.011, 6.011], [45.001, 6.001]], 3300)
+    assert find_duplicates(close, [existing])[0].level == "proche"
+
+    distinct = _record("Lointain", [[48.0, 2.0], [48.0, 2.01], [48.01, 2.01], [48.0, 2.0]], 3000)
+    assert find_duplicates(distinct, [existing]) == []
+
+
+def test_demo_generation_respects_distance_and_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    loop = GenerateRequest(name="Boucle", distance_km=10, shape="boucle", start=(45.0, 6.0))
+    generated = asyncio.run(generate_route(loop))
+    assert generated.routing_mode == "demo"
+    assert path_distance_m(generated.coordinates) == pytest.approx(10_000, rel=0.05)
+    assert generated.coordinates[0] == pytest.approx(generated.coordinates[-1])
+
+    line = GenerateRequest(
+        name="Ligne", distance_km=20, shape="ligne", start=(45.0, 6.0), end=(45.0, 6.1)
+    )
+    generated_line = asyncio.run(generate_route(line))
+    assert path_distance_m(generated_line.coordinates) == pytest.approx(20_000, rel=0.05)
+
+    out_and_back = GenerateRequest(
+        name="Aller-retour",
+        distance_km=12,
+        shape="aller_retour",
+        start=(45.0, 6.0),
+        end=(45.0, 6.1),
+    )
+    generated_return = asyncio.run(generate_route(out_and_back))
+    assert path_distance_m(generated_return.coordinates) == pytest.approx(12_000, rel=0.05)
+    assert generated_return.coordinates[0] == pytest.approx(generated_return.coordinates[-1])
