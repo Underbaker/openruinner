@@ -27,6 +27,7 @@ type RouteMapProps = {
   start?: Coordinate | null;
   end?: Coordinate | null;
   focus?: Coordinate | null;
+  focusRouteId?: string | null;
   onMapClick?: (point: Coordinate) => void;
 };
 
@@ -35,13 +36,22 @@ const MapView = ({
   start,
   end,
   focus,
-}: Pick<RouteMapProps, "routes" | "start" | "end" | "focus">) => {
+  focusRouteId,
+}: Pick<RouteMapProps, "routes" | "start" | "end" | "focus" | "focusRouteId">) => {
   const map = useMap();
 
   useEffect(() => {
     if (focus) {
       map.setView(focus, 13);
       return;
+    }
+
+    if (focusRouteId) {
+      const route = routes.find((item) => item.id === focusRouteId);
+      if (route && route.coordinates.length > 1) {
+        map.fitBounds(route.coordinates as LatLngBoundsExpression, { padding: [30, 30] });
+        return;
+      }
     }
 
     const points = [
@@ -56,7 +66,7 @@ const MapView = ({
     } else if (points.length > 1) {
       map.fitBounds(points as LatLngBoundsExpression, { padding: [30, 30] });
     }
-  }, [map, routes, start, end, focus]);
+  }, [map, routes, start, end, focus, focusRouteId]);
 
   return null;
 };
@@ -71,13 +81,13 @@ const MapClickHandler = ({ onMapClick }: Pick<RouteMapProps, "onMapClick">) => {
   return null;
 };
 
-export const RouteMap = ({ routes, start, end, focus, onMapClick }: RouteMapProps) => (
+export const RouteMap = ({ routes, start, end, focus, focusRouteId, onMapClick }: RouteMapProps) => (
   <MapContainer center={[45.8992, 6.1294]} zoom={12} className="h-96 w-full rounded-lg">
     <TileLayer
       attribution="&copy; OpenStreetMap"
       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
     />
-    <MapView routes={routes} start={start} end={end} focus={focus} />
+    <MapView routes={routes} start={start} end={end} focus={focus} focusRouteId={focusRouteId} />
     <MapClickHandler onMapClick={onMapClick} />
     {routes.map((route, index) => {
       const segments = route.road_segments ?? [];

@@ -163,6 +163,16 @@
             ],
             "title": "End"
           },
+          "loop_style": {
+            "default": "random",
+            "enum": [
+              "random",
+              "circle",
+              "square"
+            ],
+            "title": "Loop Style",
+            "type": "string"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,

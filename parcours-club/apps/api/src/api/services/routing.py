@@ -3,7 +3,7 @@ import os
 import random
 import time
 from dataclasses import dataclass
-from math import ceil, pi, sin
+from math import ceil, pi
 
 import httpx
 from fastapi import HTTPException
@@ -15,6 +15,9 @@ from api.services.geo import (
     encode_polyline,
     initial_bearing_deg,
     interpolate,
+    loop_radius,
+    loop_shape_parameters,
+    loop_waypoints,
     path_distance_m,
 )
 from api.services.brouter import generate_brouter_coordinates
@@ -320,24 +323,6 @@ async def _route_return(
         )
 
 
-def _loop_radius(expected_m: float, count: int, scale: float) -> float:
-    straight_perimeter = expected_m / 1.25
-    perimeter_factor = 2 * count * sin(pi / count)
-    return max(100.0, straight_perimeter / perimeter_factor * scale)
-
-
-def _loop_waypoints(
-    center: Coordinate, radius: float, start_angle: float, count: int, rng: random.Random
-) -> list[Coordinate]:
-    step = 360 / count
-    waypoints: list[Coordinate] = []
-    for index in range(1, count):
-        angle = start_angle + index * step + rng.uniform(-step * 0.1, step * 0.1)
-        point_radius = radius * rng.uniform(0.9, 1.1)
-        waypoints.append(destination(center, angle, point_radius))
-    return waypoints
-
-
 async def _route_loop_candidate(
     client: httpx.AsyncClient,
     base_url: str,
@@ -384,14 +369,22 @@ async def _generate_loop_route(
     timeout = httpx.Timeout(120.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         for _ in range(4):
-            count = rng.randint(4, 6)
-            radius = _loop_radius(expected_m, count, radius_scale)
+            count, radial_jitter, angle_jitter, center_jitter, size_jitter = loop_shape_parameters(
+                request.loop_style, rng
+            )
+            radius = loop_radius(expected_m, count, radius_scale)
+            if size_jitter:
+                radius *= 1 + rng.uniform(-size_jitter, size_jitter)
+            if base_bearing is not None:
+                center_jitter = min(center_jitter, 20)
             center_bearing = (
                 base_bearing + 90 if base_bearing is not None else rng.uniform(0, 360)
-            ) + rng.uniform(-15, 15)
+            ) + rng.uniform(-center_jitter, center_jitter)
             center = destination(request.start, center_bearing, radius)
             start_angle = (center_bearing + 180) % 360
-            waypoints = _loop_waypoints(center, radius, start_angle, count, rng)
+            waypoints = loop_waypoints(
+                center, radius, start_angle, count, rng, radial_jitter, angle_jitter
+            )
             locations = [request.start, *waypoints, request.start]
             exclusions: list[dict] = []
 

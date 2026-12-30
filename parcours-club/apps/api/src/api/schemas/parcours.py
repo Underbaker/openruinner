@@ -72,6 +72,7 @@ class GenerateRequest(BaseModel):
     end: Coordinate | None = None
     avoid_national_roads: bool = False
     departure_at: datetime | None = None
+    loop_style: Literal["random", "circle", "square"] = "random"
 
 
 class GenerateResponse(ImportResponse):

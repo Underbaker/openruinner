@@ -61,6 +61,12 @@ bash tools/uv.sh run --all-packages python -m cli migrations
 
 Ne committe jamais les valeurs secrètes de `.env`.
 
+## Styles de boucle et statistiques
+
+Pour une boucle, le formulaire propose trois styles : **Aléatoire**, **Cercle** ou **Carré**. Le style aléatoire varie le nombre de côtés, la taille, la rotation et le profil de routage.
+
+Les parcours affichent la distance, une durée estimée (15 km/h), la forme et la source. Après une génération ou un import, la carte recentre automatiquement sur le tracé concerné.
+
 ## Vent et date de départ
 
 Le formulaire de génération propose une date/heure de départ facultative. Elle déclenche une prévision de vent Open-Meteo (gratuit, sans clé API, jusqu’à 16 jours à l’avance) pour le lieu de départ.

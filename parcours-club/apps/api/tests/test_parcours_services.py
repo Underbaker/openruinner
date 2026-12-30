@@ -11,7 +11,13 @@ from fastapi import HTTPException
 
 from api.schemas.parcours import GenerateRequest, RoadSegment
 from api.services.duplicates import find_duplicates
-from api.services.geo import decode_polyline, encode_polyline, interpolate, path_distance_m
+from api.services.geo import (
+    decode_polyline,
+    encode_polyline,
+    interpolate,
+    loop_shape_parameters,
+    path_distance_m,
+)
 from api.services.gpx import coordinates_to_gpx, parse_gpx
 from api.services.road_types import classify_road, cycleway_distance_m
 from api.services.routing import (
@@ -24,7 +30,7 @@ from api.services.routing import (
     _valhalla_locations,
     generate_route,
 )
-from api.services.brouter import coordinate_repeats
+from api.services.brouter import brouter_route_repetitions, coordinate_repeats
 from api.services.wind import headwind_component_kmh, route_headwind_halves, wind_label
 from db.models.parcours import Parcours
 
@@ -578,3 +584,45 @@ def test_coordinate_repeats_detects_out_and_back() -> None:
 def test_coordinate_repeats_accepts_simple_loop() -> None:
     coordinates = [(45.0, 6.0), (45.001, 6.0), (45.001, 6.001), (45.0, 6.001), (45.0, 6.0)]
     assert coordinate_repeats(coordinates) <= 1
+
+
+def test_loop_shape_parameters() -> None:
+    rng = random.Random(0)
+    assert loop_shape_parameters("circle", rng)[:3] == (12, 0.02, 0.02)
+    assert loop_shape_parameters("square", rng)[:3] == (4, 0.02, 0.02)
+    count, radial_jitter, angle_jitter, center_jitter, size_jitter = loop_shape_parameters(
+        "random", rng
+    )
+    assert 3 <= count <= 8
+    assert radial_jitter == 0.3
+    assert angle_jitter == 0.15
+    assert center_jitter == 45
+    assert size_jitter == 0.15
+
+    request = GenerateRequest(name="Boucle", distance_km=5, shape="boucle", start=(45.0, 6.0))
+    assert request.loop_style == "random"
+
+
+def test_brouter_route_repetitions_detects_repeated_segments() -> None:
+    coordinates = [(45.0, 6.0), (45.001, 6.0), (45.002, 6.0)]
+    header = ["Longitude", "Latitude", "Distance", "WayTags"]
+    rows = [
+        [600000000, 450000000, 10, "highway=secondary"],
+        [600010000, 450000000, 10, "highway=secondary"],
+        [600000000, 450000000, 10, "reversedirection=yes highway=secondary"],
+        [600010000, 450000000, 10, "highway=primary"],
+    ]
+    payload = {"features": [{"properties": {"messages": [header, *rows]}}]}
+    assert brouter_route_repetitions(payload, coordinates) >= 1
+
+
+def test_brouter_route_repetitions_accepts_unique_segments() -> None:
+    coordinates = [(45.0, 6.0), (45.001, 6.0), (45.002, 6.0), (45.003, 6.0)]
+    header = ["Longitude", "Latitude", "Distance", "WayTags"]
+    rows = [
+        [600000000, 450000000, 10, "highway=secondary"],
+        [600010000, 450000000, 10, "highway=secondary"],
+        [600020000, 450000000, 10, "highway=primary"],
+    ]
+    payload = {"features": [{"properties": {"messages": [header, *rows]}}]}
+    assert brouter_route_repetitions(payload, coordinates) == 0

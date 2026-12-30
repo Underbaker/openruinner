@@ -1,4 +1,5 @@
-from math import asin, atan2, cos, degrees, radians, sin, sqrt
+import random
+from math import asin, atan2, cos, degrees, pi, radians, sin, sqrt
 
 from api.schemas.parcours import Coordinate
 
@@ -28,6 +29,38 @@ def destination(point: Coordinate, bearing_deg: float, distance_m: float) -> Coo
     )
     longitude = (degrees(lon2) + 540) % 360 - 180
     return degrees(lat2), longitude
+
+
+def loop_radius(expected_m: float, count: int, scale: float) -> float:
+    straight_perimeter = expected_m / 1.25
+    perimeter_factor = 2 * count * sin(pi / count)
+    return max(100.0, straight_perimeter / perimeter_factor * scale)
+
+
+def loop_waypoints(
+    center: Coordinate,
+    radius: float,
+    start_angle: float,
+    count: int,
+    rng: random.Random,
+    radial_jitter: float = 0.15,
+    angle_jitter: float = 0.15,
+) -> list[Coordinate]:
+    step = 360 / count
+    waypoints: list[Coordinate] = []
+    for index in range(1, count):
+        angle = start_angle + index * step + rng.uniform(-step * angle_jitter, step * angle_jitter)
+        point_radius = radius * rng.uniform(1 - radial_jitter, 1 + radial_jitter)
+        waypoints.append(destination(center, angle, point_radius))
+    return waypoints
+
+
+def loop_shape_parameters(style: str, rng: random.Random) -> tuple[int, float, float, float, float]:
+    if style == "circle":
+        return 12, 0.02, 0.02, 5, 0.0
+    if style == "square":
+        return 4, 0.02, 0.02, 5, 0.0
+    return rng.randint(3, 8), 0.3, 0.15, 45, 0.15
 
 
 def initial_bearing_deg(a: Coordinate, b: Coordinate) -> float:

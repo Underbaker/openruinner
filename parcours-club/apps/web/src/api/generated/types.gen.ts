@@ -94,6 +94,10 @@ export type GenerateRequest = {
         number
     ] | null;
     /**
+     * Loop Style
+     */
+    loop_style?: 'random' | 'circle' | 'square';
+    /**
      * Name
      */
     name: string;

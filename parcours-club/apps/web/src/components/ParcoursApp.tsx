@@ -57,6 +57,7 @@ type FormState = {
   name: string;
   distanceKm: string;
   shape: GenerateRequest["shape"];
+  loopStyle: GenerateRequest["loop_style"];
   startLat: string;
   startLon: string;
   endLat: string;
@@ -69,6 +70,7 @@ const initialForm: FormState = {
   name: "",
   distanceKm: "10",
   shape: "boucle",
+  loopStyle: "random",
   startLat: "",
   startLon: "",
   endLat: "",
@@ -93,6 +95,16 @@ const toPoint = (lat: string, lon: string): Coordinate | null => {
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : "Une erreur est survenue.";
+
+const formatDuration = (distanceM: number): string => {
+  const minutes = Math.round((distanceM / 1000 / 15) * 60);
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `${hours} h ${rest} min` : `${hours} h`;
+  }
+  return `${minutes} min`;
+};
 
 const DuplicateList = ({ duplicates }: { duplicates: DuplicateWarning[] }) => {
   if (duplicates.length === 0) {
@@ -126,6 +138,7 @@ export const ParcoursApp = () => {
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<LocationField | null>(null);
   const [mapFocus, setMapFocus] = useState<Coordinate | null>(null);
+  const [focusRouteId, setFocusRouteId] = useState<string | null>(null);
   const directoryInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -184,6 +197,7 @@ export const ParcoursApp = () => {
       setGenerateResult(null);
       setError(null);
       setMapFocus(null);
+      setFocusRouteId(data.results[0]?.parcours.id ?? null);
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
     },
     onError: (cause) => setError(errorMessage(cause)),
@@ -203,6 +217,7 @@ export const ParcoursApp = () => {
       setImportResult(null);
       setError(null);
       setMapFocus(null);
+      setFocusRouteId(data.parcours.id);
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
     },
     onError: (cause) => setError(errorMessage(cause)),
@@ -223,6 +238,9 @@ export const ParcoursApp = () => {
       }
       if (importResult?.results.some((result) => result.parcours.id === route.id)) {
         setImportResult(null);
+      }
+      if (focusRouteId === route.id) {
+        setFocusRouteId(null);
       }
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
     },
@@ -248,6 +266,7 @@ export const ParcoursApp = () => {
       start,
       avoid_national_roads: form.avoidNationalRoads,
       ...(end ? { end } : {}),
+      ...(form.shape === "boucle" ? { loop_style: form.loopStyle } : {}),
       ...(form.departureAt ? { departure_at: new Date(form.departureAt).toISOString() } : {}),
     };
     generateMutation.mutate(payload);
@@ -393,6 +412,20 @@ export const ParcoursApp = () => {
                 <option value="ligne">Ligne</option>
               </select>
             </label>
+            {form.shape === "boucle" ? (
+              <label className={labelClass}>
+                Style de la boucle
+                <select
+                  value={form.loopStyle}
+                  onChange={(event) => updateForm("loopStyle", event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="random">Aléatoire</option>
+                  <option value="circle">Cercle</option>
+                  <option value="square">Carré</option>
+                </select>
+              </label>
+            ) : null}
             <label className={labelClass}>
               Date et heure de départ (optionnel)
               <input
@@ -504,7 +537,7 @@ export const ParcoursApp = () => {
           {generateResult ? (
             <div className="mt-5 flex flex-col gap-3 rounded-xl bg-slate-50 p-4">
               <p className="text-sm font-medium text-slate-900">
-                {generateResult.parcours.name} est enregistré ({(generateResult.parcours.distance_m / 1000).toFixed(1)} km).
+                {generateResult.parcours.name} est enregistré ({(generateResult.parcours.distance_m / 1000).toFixed(1)} km · {formatDuration(generateResult.parcours.distance_m)} · {shapeLabels[generateResult.parcours.shape]}).
               </p>
               <p className="text-sm text-slate-600">
                 {routingModeLabels[generateResult.routing_mode]}
@@ -551,6 +584,7 @@ export const ParcoursApp = () => {
                 start={startPoint}
                 end={endPoint}
                 focus={mapFocus}
+                focusRouteId={focusRouteId}
                 onMapClick={picker ? handleMapClick : undefined}
               />
             </Suspense>
@@ -593,8 +627,8 @@ export const ParcoursApp = () => {
                 <div>
                   <p className="font-semibold text-slate-900">{route.name}</p>
                   <p className="mt-1 text-sm text-slate-500">
-                    {(route.distance_m / 1000).toFixed(1)} km · {shapeLabels[route.shape]} ·{" "}
-                    {route.source === "import" ? "Importé" : "Généré"}
+                    {(route.distance_m / 1000).toFixed(1)} km · {formatDuration(route.distance_m)} ·{" "}
+                    {shapeLabels[route.shape]} · {route.source === "import" ? "Importé" : "Généré"}
                   </p>
                   {route.cycleway_distance_m ? (
                     <p className="mt-1 text-xs text-green-700">

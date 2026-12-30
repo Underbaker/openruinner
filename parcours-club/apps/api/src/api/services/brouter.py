@@ -2,12 +2,17 @@ import asyncio
 import os
 import random
 import time
-from math import pi, sin
 
 import httpx
 
 from api.schemas.parcours import Coordinate, GenerateRequest
-from api.services.geo import destination, path_distance_m
+from api.services.geo import (
+    destination,
+    loop_radius,
+    loop_shape_parameters,
+    loop_waypoints,
+    path_distance_m,
+)
 from api.services.wind import route_headwind_halves
 
 BROUTER_URL = "https://brouter.de/brouter"
@@ -61,24 +66,6 @@ async def brouter_route_locations(
     raise httpx.ConnectError("BRouter retry failed")
 
 
-def _loop_radius(expected_m: float, count: int, scale: float) -> float:
-    straight_perimeter = expected_m / 1.25
-    perimeter_factor = 2 * count * sin(pi / count)
-    return max(100.0, straight_perimeter / perimeter_factor * scale)
-
-
-def _loop_waypoints(
-    center: Coordinate, radius: float, start_angle: float, count: int, rng: random.Random
-) -> list[Coordinate]:
-    step = 360 / count
-    waypoints: list[Coordinate] = []
-    for index in range(1, count):
-        angle = start_angle + index * step + rng.uniform(-step * 0.15, step * 0.15)
-        point_radius = radius * rng.uniform(0.7, 1.3)
-        waypoints.append(destination(center, angle, point_radius))
-    return waypoints
-
-
 def coordinate_repeats(coordinates: list[Coordinate]) -> int:
     step = max(1, len(coordinates) // 500)
     samples = coordinates[::step]
@@ -92,6 +79,40 @@ def coordinate_repeats(coordinates: list[Coordinate]) -> int:
                 repeats += 1
                 break
     return repeats
+
+
+def brouter_route_repetitions(payload: dict, coordinates: list[Coordinate]) -> int:
+    features = payload.get("features", [])
+    if not features:
+        return coordinate_repeats(coordinates)
+    messages = features[0].get("properties", {}).get("messages", [])
+    if len(messages) < 2:
+        return coordinate_repeats(coordinates)
+    header = messages[0]
+    try:
+        lon_index = header.index("Longitude")
+        lat_index = header.index("Latitude")
+        way_tags_index = header.index("WayTags")
+    except ValueError:
+        return coordinate_repeats(coordinates)
+    rows = messages[1:]
+    if not rows:
+        return 0
+    keys: dict[tuple, int] = {}
+    for index, row in enumerate(rows):
+        start = (int(row[lon_index]), int(row[lat_index]))
+        if index + 1 < len(rows):
+            end = (int(rows[index + 1][lon_index]), int(rows[index + 1][lat_index]))
+        else:
+            end = (round(coordinates[-1][1] * 10_000_000), round(coordinates[-1][0] * 10_000_000))
+        way_tags = " ".join(
+            token
+            for token in row[way_tags_index].split()
+            if not token.startswith("reversedirection=")
+        )
+        key = (tuple(sorted([start, end])), way_tags)
+        keys[key] = keys.get(key, 0) + 1
+    return sum(count - 1 for count in keys.values() if count > 1)
 
 
 def _brouter_way_info(way_tags: str) -> tuple[str, list[str], str | None]:
@@ -188,15 +209,22 @@ async def _brouter_loop(
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         for _ in range(8):
-            count = rng.randint(3, 8)
-            radius = _loop_radius(expected_m, count, radius_scale) * rng.uniform(0.85, 1.15)
-            jitter = 20 if base_bearing is not None else 45
+            count, radial_jitter, angle_jitter, center_jitter, size_jitter = loop_shape_parameters(
+                request.loop_style, rng
+            )
+            radius = loop_radius(expected_m, count, radius_scale)
+            if size_jitter:
+                radius *= 1 + rng.uniform(-size_jitter, size_jitter)
+            if base_bearing is not None:
+                center_jitter = min(center_jitter, 20)
             center_bearing = (
                 base_bearing + 90 if base_bearing is not None else rng.uniform(0, 360)
-            ) + rng.uniform(-jitter, jitter)
+            ) + rng.uniform(-center_jitter, center_jitter)
             center = destination(request.start, center_bearing, radius)
             start_angle = (center_bearing + 180) % 360
-            waypoints = _loop_waypoints(center, radius, start_angle, count, rng)
+            waypoints = loop_waypoints(
+                center, radius, start_angle, count, rng, radial_jitter, angle_jitter
+            )
             locations = [request.start, *waypoints, request.start]
             try:
                 profile = rng.choice(["trekking", "safety"])
@@ -205,7 +233,7 @@ async def _brouter_loop(
                 continue
             distance_m = path_distance_m(coordinates)
             distance_error = abs(distance_m - expected_m) / expected_m
-            repetition = coordinate_repeats(coordinates)
+            repetition = brouter_route_repetitions(payload, coordinates)
             if wind is None:
                 wind_bucket = 0
             else:
