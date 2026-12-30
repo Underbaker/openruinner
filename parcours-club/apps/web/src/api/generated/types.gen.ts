@@ -5,6 +5,20 @@ export type ClientOptions = {
 };
 
 /**
+ * BatchImportResponse
+ */
+export type BatchImportResponse = {
+    /**
+     * Errors
+     */
+    errors?: Array<ImportErrorItem>;
+    /**
+     * Results
+     */
+    results: Array<ImportResponse>;
+};
+
+/**
  * Body_parcours_import_route
  */
 export type BodyParcoursImportRoute = {
@@ -12,6 +26,16 @@ export type BodyParcoursImportRoute = {
      * File
      */
     file: Blob | File;
+};
+
+/**
+ * Body_parcours_import_routes
+ */
+export type BodyParcoursImportRoutes = {
+    /**
+     * Files
+     */
+    files: Array<Blob | File>;
 };
 
 /**
@@ -134,6 +158,20 @@ export type HealthResponse = {
      * Status
      */
     status: 'ok' | 'degraded';
+};
+
+/**
+ * ImportErrorItem
+ */
+export type ImportErrorItem = {
+    /**
+     * Error
+     */
+    error: string;
+    /**
+     * Filename
+     */
+    filename: string;
 };
 
 /**
@@ -367,6 +405,31 @@ export type ParcoursImportRouteResponses = {
 };
 
 export type ParcoursImportRouteResponse = ParcoursImportRouteResponses[keyof ParcoursImportRouteResponses];
+
+export type ParcoursImportRoutesData = {
+    body: BodyParcoursImportRoutes;
+    path?: never;
+    query?: never;
+    url: '/api/parcours/import-batch';
+};
+
+export type ParcoursImportRoutesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ParcoursImportRoutesError = ParcoursImportRoutesErrors[keyof ParcoursImportRoutesErrors];
+
+export type ParcoursImportRoutesResponses = {
+    /**
+     * Successful Response
+     */
+    200: BatchImportResponse;
+};
+
+export type ParcoursImportRoutesResponse = ParcoursImportRoutesResponses[keyof ParcoursImportRoutesResponses];
 
 export type ParcoursDeleteRouteData = {
     body?: never;

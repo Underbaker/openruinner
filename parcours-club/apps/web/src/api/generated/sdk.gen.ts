@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { HealthData, HealthResponses, ParcoursDeleteRouteData, ParcoursDeleteRouteErrors, ParcoursDeleteRouteResponses, ParcoursExportRouteData, ParcoursExportRouteErrors, ParcoursExportRouteResponses, ParcoursGenerateRouteData, ParcoursGenerateRouteErrors, ParcoursGenerateRouteResponses, ParcoursImportRouteData, ParcoursImportRouteErrors, ParcoursImportRouteResponses, ParcoursListRoutesData, ParcoursListRoutesResponses } from './types.gen';
+import type { HealthData, HealthResponses, ParcoursDeleteRouteData, ParcoursDeleteRouteErrors, ParcoursDeleteRouteResponses, ParcoursExportRouteData, ParcoursExportRouteErrors, ParcoursExportRouteResponses, ParcoursGenerateRouteData, ParcoursGenerateRouteErrors, ParcoursGenerateRouteResponses, ParcoursImportRouteData, ParcoursImportRouteErrors, ParcoursImportRouteResponses, ParcoursImportRoutesData, ParcoursImportRoutesErrors, ParcoursImportRoutesResponses, ParcoursListRoutesData, ParcoursListRoutesResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -49,6 +49,19 @@ export const parcoursGenerateRoute = <ThrowOnError extends boolean = false>(opti
 export const parcoursImportRoute = <ThrowOnError extends boolean = false>(options: Options<ParcoursImportRouteData, ThrowOnError>): RequestResult<ParcoursImportRouteResponses, ParcoursImportRouteErrors, ThrowOnError> => (options.client ?? client).post<ParcoursImportRouteResponses, ParcoursImportRouteErrors, ThrowOnError>({
     ...formDataBodySerializer,
     url: '/api/parcours/import',
+    ...options,
+    headers: {
+        'Content-Type': null,
+        ...options.headers
+    }
+});
+
+/**
+ * Import Routes
+ */
+export const parcoursImportRoutes = <ThrowOnError extends boolean = false>(options: Options<ParcoursImportRoutesData, ThrowOnError>): RequestResult<ParcoursImportRoutesResponses, ParcoursImportRoutesErrors, ThrowOnError> => (options.client ?? client).post<ParcoursImportRoutesResponses, ParcoursImportRoutesErrors, ThrowOnError>({
+    ...formDataBodySerializer,
+    url: '/api/parcours/import-batch',
     ...options,
     headers: {
         'Content-Type': null,

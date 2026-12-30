@@ -2,6 +2,8 @@
 
 Application locale pour importer des parcours OpenRunner au format GPX, détecter les doublons, générer des tracés cyclables et exporter des fichiers GPX.
 
+L’import accepte plusieurs fichiers GPX à la fois. Les doublons sont détectés aussi entre les fichiers d’un même lot, et un fichier invalide ne bloque pas les autres.
+
 ## Développement local gratuit
 
 Prérequis sur ta machine :

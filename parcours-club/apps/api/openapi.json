@@ -1,6 +1,29 @@
 {
   "components": {
     "schemas": {
+      "BatchImportResponse": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ImportErrorItem"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ImportResponse"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BatchImportResponse",
+        "type": "object"
+      },
       "Body_parcours_import_route": {
         "properties": {
           "file": {
@@ -14,6 +37,24 @@
           "file"
         ],
         "title": "Body_parcours_import_route",
+        "type": "object"
+      },
+      "Body_parcours_import_routes": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "format": "binary",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "Body_parcours_import_routes",
         "type": "object"
       },
       "DependencyStatus": {
@@ -262,6 +303,24 @@
           "deps"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "ImportErrorItem": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "error"
+        ],
+        "title": "ImportErrorItem",
         "type": "object"
       },
       "ImportResponse": {
@@ -651,6 +710,47 @@
           }
         },
         "summary": "Import Route",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/api/parcours/import-batch": {
+      "post": {
+        "operationId": "parcours_import_routes",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_parcours_import_routes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Routes",
         "tags": [
           "parcours"
         ]

@@ -46,6 +46,16 @@ class ImportResponse(BaseModel):
     duplicates: list[DuplicateWarning]
 
 
+class ImportErrorItem(BaseModel):
+    filename: str
+    error: str
+
+
+class BatchImportResponse(BaseModel):
+    results: list[ImportResponse]
+    errors: list[ImportErrorItem] = Field(default_factory=list)
+
+
 class WindInfo(BaseModel):
     speed_kmh: float
     direction_deg: float

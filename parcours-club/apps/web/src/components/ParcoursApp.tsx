@@ -9,14 +9,14 @@ import { ROAD_TYPE_COLORS, ROAD_TYPE_LABELS, ROAD_TYPE_ORDER } from "./route-typ
 import {
   parcoursDeleteRoute,
   parcoursGenerateRoute,
-  parcoursImportRoute,
+  parcoursImportRoutes,
   parcoursListRoutes,
 } from "@/api/generated";
 import type {
+  BatchImportResponse,
   DuplicateWarning,
   GenerateRequest,
   GenerateResponse,
-  ImportResponse,
   ParcoursResponse,
 } from "@/api/generated";
 import { unwrap } from "@/api/unwrap";
@@ -105,7 +105,7 @@ const MapFallback = () => (
 export const ParcoursApp = () => {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<FormState>(initialForm);
-  const [importResult, setImportResult] = useState<ImportResponse | null>(null);
+  const [importResult, setImportResult] = useState<BatchImportResponse | null>(null);
   const [generateResult, setGenerateResult] = useState<GenerateResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<LocationField | null>(null);
@@ -155,8 +155,8 @@ export const ParcoursApp = () => {
   };
 
   const importMutation = useMutation({
-    mutationFn: (file: File) =>
-      unwrap(parcoursImportRoute({ body: { file }, throwOnError: true })),
+    mutationFn: (files: File[]) =>
+      unwrap(parcoursImportRoutes({ body: { files }, throwOnError: true })),
     onSuccess: (data) => {
       setImportResult(data);
       setGenerateResult(null);
@@ -193,7 +193,7 @@ export const ParcoursApp = () => {
       if (generateResult?.parcours.id === route.id) {
         setGenerateResult(null);
       }
-      if (importResult?.parcours.id === route.id) {
+      if (importResult?.results.some((result) => result.parcours.id === route.id)) {
         setImportResult(null);
       }
       void queryClient.invalidateQueries({ queryKey: ["parcours"] });
@@ -271,15 +271,18 @@ export const ParcoursApp = () => {
       <section className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-lg border p-4">
           <h2 className="text-xl font-semibold">Importer un parcours</h2>
-          <p className="mt-1 text-sm text-slate-600">Sélectionnez un fichier GPX exporté depuis OpenRunner.</p>
+          <p className="mt-1 text-sm text-slate-600">
+            Sélectionnez un ou plusieurs fichiers GPX exportés depuis OpenRunner.
+          </p>
           <input
             type="file"
             accept=".gpx,application/gpx+xml"
+            multiple
             className="mt-4 block w-full text-sm"
             onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) {
-                importMutation.mutate(file);
+              const files = Array.from(event.target.files ?? []);
+              if (files.length > 0) {
+                importMutation.mutate(files);
               }
               event.target.value = "";
             }}
@@ -287,10 +290,19 @@ export const ParcoursApp = () => {
           {importMutation.isPending ? <p className="mt-2 text-sm">Import en cours…</p> : null}
           {importResult ? (
             <div className="mt-4 flex flex-col gap-3">
-              <p className="text-sm">
-                {importResult.parcours.name} importé ({(importResult.parcours.distance_m / 1000).toFixed(1)} km).
-              </p>
-              <DuplicateList duplicates={importResult.duplicates} />
+              {importResult.results.map((result) => (
+                <div key={result.parcours.id}>
+                  <p className="text-sm">
+                    {result.parcours.name} importé ({(result.parcours.distance_m / 1000).toFixed(1)} km).
+                  </p>
+                  <DuplicateList duplicates={result.duplicates} />
+                </div>
+              ))}
+              {importResult.errors.map((importError) => (
+                <p key={importError.filename} className="text-sm text-red-700">
+                  {importError.filename} : {importError.error}
+                </p>
+              ))}
             </div>
           ) : null}
         </div>

@@ -117,3 +117,23 @@ def test_generate_requires_arrival_for_line(client_and_records) -> None:
     )
     assert response.status_code == 422
     assert "arrivée" in response.json()["detail"]
+
+
+def test_import_batch_handles_multiple_files_and_duplicates(client_and_records) -> None:
+    client, records = client_and_records
+    response = client.post(
+        "/api/parcours/import-batch",
+        files=[
+            ("files", ("boucle.gpx", LOOP_GPX.encode(), "application/gpx+xml")),
+            ("files", ("invalide.gpx", b"not a gpx", "application/gpx+xml")),
+            ("files", ("boucle-bis.gpx", LOOP_GPX.encode(), "application/gpx+xml")),
+        ],
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["results"]) == 2
+    assert data["results"][0]["duplicates"] == []
+    assert data["results"][1]["duplicates"][0]["level"] == "exact"
+    assert len(data["errors"]) == 1
+    assert data["errors"][0]["filename"] == "invalide.gpx"
+    assert len(records) == 2

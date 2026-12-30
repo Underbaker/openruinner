@@ -8,8 +8,10 @@ from db.accessors.parcours import add_parcours, delete_parcours, get_parcours, l
 from db.models.parcours import Parcours
 
 from api.schemas.parcours import (
+    BatchImportResponse,
     GenerateRequest,
     GenerateResponse,
+    ImportErrorItem,
     ImportResponse,
     ParcoursResponse,
     RoadSegment,
@@ -65,20 +67,39 @@ async def list_routes() -> list[ParcoursResponse]:
     return [_response(record) for record in await list_parcours()]
 
 
-@router.post("/import", response_model=ImportResponse)
-async def import_route(file: Annotated[UploadFile, File()]) -> ImportResponse:
+async def _import_upload(file: UploadFile, existing: list[Parcours]) -> tuple[ImportResponse, Parcours]:
     content = await file.read()
-    try:
-        parsed = parse_gpx(content, file.filename or "parcours.gpx")
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    existing = await list_parcours()
+    parsed = parse_gpx(content, file.filename or "parcours.gpx")
     record = _record(parsed.name, "import", parsed.shape, parsed.coordinates)
     record.distance_m = parsed.distance_m
     duplicates = find_duplicates(record, existing)
     saved = await add_parcours(record)
-    return ImportResponse(parcours=_response(saved), duplicates=duplicates)
+    return ImportResponse(parcours=_response(saved), duplicates=duplicates), saved
+
+
+@router.post("/import", response_model=ImportResponse)
+async def import_route(file: Annotated[UploadFile, File()]) -> ImportResponse:
+    try:
+        response, _ = await _import_upload(file, await list_parcours())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return response
+
+
+@router.post("/import-batch", response_model=BatchImportResponse)
+async def import_routes(files: Annotated[list[UploadFile], File()]) -> BatchImportResponse:
+    existing = await list_parcours()
+    results: list[ImportResponse] = []
+    errors: list[ImportErrorItem] = []
+    for file in files:
+        try:
+            result, saved = await _import_upload(file, existing)
+        except ValueError as exc:
+            errors.append(ImportErrorItem(filename=file.filename or "parcours.gpx", error=str(exc)))
+            continue
+        existing.append(saved)
+        results.append(result)
+    return BatchImportResponse(results=results, errors=errors)
 
 
 @router.post("/generate", response_model=GenerateResponse)
