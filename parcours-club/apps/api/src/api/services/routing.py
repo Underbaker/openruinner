@@ -21,6 +21,7 @@ DEFAULT_VALHALLA_BASE_URL = "https://valhalla1.openstreetmap.de"
 MAX_AVOID_LOCATIONS = 50
 MAX_OUTBOUND_EXCLUSIONS = 30
 MAX_REPEAT_EXCLUSIONS = 20
+MAX_PUBLIC_LOOP_DISTANCE_KM = 200
 
 
 @dataclass
@@ -384,6 +385,14 @@ async def _generate_loop_route(
 
 
 async def generate_route(request: GenerateRequest) -> GeneratedRoute:
+    if request.shape == "boucle" and request.distance_km > MAX_PUBLIC_LOOP_DISTANCE_KM:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Pour une boucle, la distance maximale est de {MAX_PUBLIC_LOOP_DISTANCE_KM} km "
+                "avec le service Valhalla public."
+            ),
+        )
     base_url = os.environ.get("VALHALLA_BASE_URL", "").strip() or DEFAULT_VALHALLA_BASE_URL
     if base_url == "demo":
         return GeneratedRoute(
@@ -429,6 +438,20 @@ async def generate_route(request: GenerateRequest) -> GeneratedRoute:
                 road_segments=road_segments,
             )
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400:
+            try:
+                valhalla_error = str(exc.response.json().get("error", ""))
+            except ValueError:
+                valhalla_error = ""
+            if "max distance limit" in valhalla_error:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Trajet trop long pour le service Valhalla public (150 km maximum par trajet).",
+                ) from exc
+            if valhalla_error:
+                raise HTTPException(
+                    status_code=422, detail=f"Valhalla a refusé le trajet : {valhalla_error}"
+                ) from exc
         raise HTTPException(status_code=502, detail="Valhalla inaccessible ou réponse invalide.") from exc
 
     if raw_wind is not None:

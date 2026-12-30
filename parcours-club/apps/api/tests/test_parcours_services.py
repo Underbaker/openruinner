@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from api.schemas.parcours import GenerateRequest, RoadSegment
 from api.services.duplicates import find_duplicates
@@ -426,3 +427,36 @@ def test_line_generation_warns_about_headwind(monkeypatch: pytest.MonkeyPatch) -
     assert generated.wind is not None
     assert generated.wind.speed_kmh == 30
     assert "Vent de face sur la deuxième moitié" in (generated.warning or "")
+
+
+def test_loop_generation_rejects_distance_above_public_limit() -> None:
+    request = GenerateRequest(name="Boucle", distance_km=201, shape="boucle", start=(45.0, 6.0))
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(generate_route(request))
+    assert exc_info.value.status_code == 422
+    assert "200 km" in str(exc_info.value.detail)
+
+
+def test_valhalla_max_distance_error_is_clear(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VALHALLA_BASE_URL", raising=False)
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error_code": 154,
+                "error": "Path distance exceeds the max distance limit: 150000 meters",
+            },
+            request=request,
+        )
+
+    def client_factory(timeout: object) -> httpx.AsyncClient:
+        return real_client(timeout=timeout, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(httpx, "AsyncClient", client_factory)
+    request = GenerateRequest(name="Boucle", distance_km=200, shape="boucle", start=(45.0, 6.0))
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(generate_route(request))
+    assert exc_info.value.status_code == 422
+    assert "150 km" in str(exc_info.value.detail)

@@ -365,12 +365,15 @@ export const ParcoursApp = () => {
                 required
                 type="number"
                 min="0.1"
-                max="1000"
+                max="200"
                 step="0.1"
                 value={form.distanceKm}
                 onChange={(event) => updateForm("distanceKm", event.target.value)}
                 className={inputClass}
               />
+              <span className="text-xs font-normal text-slate-500">
+                Maximum 200 km avec le service de routage public.
+              </span>
             </label>
             <label className={labelClass}>
               Forme
